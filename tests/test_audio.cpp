@@ -16,7 +16,7 @@ TEST(pcm16_passthrough) {
   dec.setFormat(f);
 
   int16_t samples[6] = {100, -100, 2000, -2000, 32767, -32768};
-  std::vector<uint8_t> wire;
+  std::vector<uint8_t> wire = {0x12, 0x34};  // packet counter
   for (int i = 0; i < 6; ++i) {
     wire.push_back(uint8_t(uint16_t(samples[i]) & 0xff));
     wire.push_back(uint8_t(uint16_t(samples[i]) >> 8));
@@ -29,6 +29,26 @@ TEST(pcm16_passthrough) {
   // Odd byte count is rejected.
   wire.pop_back();
   CHECK(!dec.decode(ByteView(wire), out));
+}
+
+TEST(pcm16_skips_the_packet_counter) {
+  // The device prefixes each PCM payload with a 2-byte counter.
+  AudioFormat f;
+  f.rate = 44100;
+  f.channels = 2;
+  f.format = 0;
+  AudioDecoder dec;
+  dec.setFormat(f);
+  std::vector<uint8_t> wire = {0x6b, 0x80};
+  const int16_t samples[] = {1000, 1000, -2000, -2000};
+  for (int16_t v : samples) {
+    wire.push_back(uint8_t(v & 0xFF));
+    wire.push_back(uint8_t((uint16_t(v) >> 8) & 0xFF));
+  }
+  std::vector<int16_t> out;
+  CHECK(dec.decode(ByteView(wire), out));
+  CHECK_EQ(int(out.size()), 4);
+  for (int i = 0; i < 4; ++i) CHECK_EQ(int(out[size_t(i)]), int(samples[i]));
 }
 
 TEST(ima_adpcm_roundtrip) {

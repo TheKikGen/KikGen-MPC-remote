@@ -284,10 +284,13 @@ std::vector<uint8_t> encodePong(int64_t stampMs) {
   return encodePacket(kOpPong, ByteView(w.data()));
 }
 
-std::vector<uint8_t> encodeClientState(bool audioActive) {
+std::vector<uint8_t> encodeClientState(bool audioActive, uint8_t audioFormats) {
   Writer w;
   w.u8(audioActive ? 1 : 0);
-  w.u8(0x07);
+  // Bit mask of the audio formats the client accepts: 0x01 PCM 16-bit,
+  // 0x02 IMA ADPCM, 0x04 "lossless" (FLAC). The device picks the highest
+  // quality available, so asking for PCM gets a plain uncompressed stream.
+  w.u8(audioFormats ? audioFormats : 0x07);
   return encodePacket(kOpClientState, ByteView(w.data()));
 }
 

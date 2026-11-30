@@ -337,6 +337,7 @@ void ViewerApp::appendHistory() {
   sample.rtt = float(s.rttMs);
   sample.quality = float(s.quality);
   sample.audioDb = peakDb_;
+  shownPeakDb_ = peakDb_;
   peakDb_ = -100.0f;
   history_.push_back(sample);
   if (history_.size() > 240) history_.erase(history_.begin());
@@ -766,7 +767,7 @@ void ViewerApp::drawStatusBar(Canvas& c, const Layout& l) {
                                    : (level > 0.7f ? theme::kMeterMid : theme::kMeterLow);
     c.fillRoundRect(mx + 1, my + 1, int((meterW - 2) * level), meterH - 2, 3, color2);
     char db[24];
-    std::snprintf(db, sizeof(db), "%.0f dB", double(peakDb_));
+    std::snprintf(db, sizeof(db), "%.0f dB", double(shownPeakDb_));
     c.text(mx + meterW + 8, s.y + 6, db, theme::kTextFaint, 1.4f);
   }
 }
@@ -941,7 +942,7 @@ void ViewerApp::drawPanel(Canvas& c, const Layout& l) {
       }
     }
     row("Audio format", formatText, haveAudioFormat_ ? theme::kText : theme::kTextFaint);
-    std::snprintf(buf, sizeof(buf), "%.0f dB", double(peakDb_));
+    std::snprintf(buf, sizeof(buf), "%.0f dB", double(shownPeakDb_));
     row("Audio level (peak)", buf, theme::kText);
 
     // Two-minute history: frame rate (green) and data rate (yellow).

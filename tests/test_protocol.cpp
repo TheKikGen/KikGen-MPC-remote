@@ -368,4 +368,21 @@ TEST(client_encoders) {
   CHECK_EQ(int(text[40]), 0x17);     // i = 0x17
 }
 
+TEST(client_state_requests_pcm_audio) {
+  // The second byte is the accepted-format mask; the device picks the best
+  // entry, so requesting PCM keeps the stream uncompressed and decodable.
+  std::vector<uint8_t> packet = encodeClientState(true);
+  CHECK(packet.size() >= 7);
+  CHECK_EQ(int(packet[0]), int(kOpClientState));
+  uint32_t len = uint32_t(packet[1]) | (uint32_t(packet[2]) << 8) |
+                 (uint32_t(packet[3]) << 16) | (uint32_t(packet[4]) << 24);
+  CHECK_EQ(int(len), 2);
+  CHECK_EQ(int(packet[5]), 1);   // audio active
+  CHECK_EQ(int(packet[6]), 0x01);  // PCM 16-bit only
+
+  packet = encodeClientState(false, 0x07);
+  CHECK_EQ(int(packet[5]), 0);
+  CHECK_EQ(int(packet[6]), 0x07);
+}
+
 TEST_MAIN()

@@ -86,12 +86,16 @@ bool AudioDecoder::decode(ByteView payload, std::vector<int16_t>& out) {
   out.clear();
   const int channels = int(format_.channels);
   if (channels < 1) return false;
-  if (format_.format == 0) {  // PCM 16-bit little-endian, interleaved
-    if (payload.size % 2) return false;
-    size_t count = payload.size / 2;
+  if (format_.format == 0) {
+    // PCM 16-bit little-endian, interleaved, behind a 2-byte counter.
+    if (payload.size <= 2) return false;
+    const uint8_t* p = payload.data + 2;
+    const size_t bytes = payload.size - 2;
+    if (bytes % 2) return false;
+    size_t count = bytes / 2;
     out.resize(count);
     for (size_t i = 0; i < count; ++i) {
-      out[i] = int16_t(payload.data[2 * i] | (payload.data[2 * i + 1] << 8));
+      out[i] = int16_t(p[2 * i] | (p[2 * i + 1] << 8));
     }
     return true;
   }
@@ -117,7 +121,11 @@ bool AudioDecoder::decode(ByteView payload, std::vector<int16_t>& out) {
     }
     return true;
   }
-  if (format_.format == 2) return decodeFlac(payload, out);  // FLAC subframes
+  if (format_.format == 2) {
+    // The client asks for PCM (see encodeClientState); a device that ignores
+    // the request and streams "lossless" would otherwise play garbage.
+    return decodeFlac(payload, out);
+  }
   return false;
 }
 

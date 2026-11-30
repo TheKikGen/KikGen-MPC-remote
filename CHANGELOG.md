@@ -29,7 +29,17 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
-### Lossless audio (format 2) decoded
+### Audio works: the client now asks for PCM
+* The second byte of the audio request (`0x0D`) is a **format mask**, not a
+  constant: `0x01` PCM 16-bit, `0x02` IMA ADPCM, `0x04` "lossless". The original
+  sends `0x07` and lets the device choose the FLAC stream; this client sends
+  `0x01` and receives plain PCM, which decodes exactly.
+* PCM payloads carry a **2-byte counter** before the interleaved samples; the
+  decoder now skips it (it was being played as audio, which produced garbage).
+* The audio level shown in the panel and the status bar is the last measured
+  peak instead of the counter reset to -100 dB.
+
+### Lossless audio (format 2)
 * The device streams **mono FLAC subframes** behind a 12-byte packet header; the
   client rebuilds the frame (FLAC marker, STREAMINFO, header and CRCs) and
   decodes it with the vendored `dr_flac` (public domain), then duplicates the

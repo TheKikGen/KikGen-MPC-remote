@@ -166,7 +166,7 @@ std::vector<uint8_t> encodeAck(const Update& u);
 std::vector<uint8_t> encodeStreamParams(int maxFps, uint8_t quality);
 std::vector<uint8_t> encodePing(int64_t stampMs);
 std::vector<uint8_t> encodePong(int64_t stampMs);
-std::vector<uint8_t> encodeClientState(bool audioActive);
+std::vector<uint8_t> encodeClientState(bool audioActive, uint8_t audioFormats = 0x01);
 
 // Input packet (opcode 0x0C), as captured from the original:
 //   u8 count, then count records of 8 bytes:

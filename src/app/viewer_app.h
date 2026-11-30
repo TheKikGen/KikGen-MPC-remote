@@ -207,7 +207,8 @@ class ViewerApp : public mpc::ClientListener {
   int framesApplied_ = 0;
   int recordedFrames_ = 0;
   double volume_ = 1.0;
-  float peakDb_ = -100.0f;
+  float peakDb_ = -100.0f;      // peak since the last history sample
+  float shownPeakDb_ = -100.0f;  // last value, for the panel and status bar
   uint64_t peakResetMs_ = 0;
 
   struct Sample {

@@ -296,6 +296,18 @@ u8  format      // 0 = PCM 16-bit, 1 = IMA ADPCM, 2 = "lossless"
 Audio data (S→C `0x0F`): raw encoded bytes for the current format. **[observed]**
 the payload is handed to the audio receiver together with the format.
 
+The audio request (C→S `0x0D`) carries a **format mask** as its second byte:
+
+```
+u8 audio_active
+u8 format_mask   // 0x01 PCM 16-bit | 0x02 IMA ADPCM | 0x04 "lossless" (FLAC)
+```
+
+Verified against a Force: `0x01` makes it announce format 0 (PCM 16-bit),
+`0x02` format 1 (IMA ADPCM), `0x04` format 2 ("lossless"), and the original
+sends `0x07` (any format) so the device picks the best one. This client sends
+`0x01` and receives an uncompressed 44.1 kHz stereo stream.
+
 Audio status (S→C `0x10`): three consecutive length-prefixed strings, displayed as
 format / rate / state in the device-information window.
 
@@ -334,9 +346,10 @@ body:         body[] as received
 frame footer: CRC-16 over the frame
 ```
 
-Verified on 1797 captured packets: `ffmpeg` decodes 782 464 of 783 104 frames
-without coding errors (the remainder is the last partial packet). This is what
-`mpc::AudioDecoder` does for format 2, using the vendored `dr_flac`.
+This client does **not** rely on that stream: it asks the device for PCM
+(`0x01` in the audio request) and decodes the uncompressed payload instead. The
+rebuild above is kept in `mpc::AudioDecoder` for devices that ignore the mask,
+but its output has not been verified against a known signal.
 
 From the original binary: its status formatter (`FUN_14001ac00`) maps the
 format field at `+0x6c8` as 0 = "PCM 16-bit", 1 = "IMA ADPCM", anything else =
