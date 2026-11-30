@@ -1,0 +1,24 @@
+# Build trees
+/build*/
+/cmake-build-*/
+/out/
+
+# Packaged output (regenerate with tools/package.sh)
+/dist/
+
+# Object files and libraries
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.exe
+*.pdb
+
+# Editors and OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~
