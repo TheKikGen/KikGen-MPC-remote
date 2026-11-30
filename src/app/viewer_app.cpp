@@ -217,6 +217,8 @@ void ViewerApp::onAudio(const mpc::AudioFormat& format, mpc::ByteView data) {
       static bool loggedFirstFrame = false;
       if (!loggedFirstFrame) {
         loggedFirstFrame = true;
+        logAudio("first audio frame written to the sink (" + std::to_string(pcm.size()) +
+                 " samples)");
         std::fprintf(stderr, "audio: first frame %zu samples (%u Hz, %u ch)\n", pcm.size(),
                      unsigned(audioFormat_.rate),
                      unsigned(audioFormat_.channels ? audioFormat_.channels : 1));

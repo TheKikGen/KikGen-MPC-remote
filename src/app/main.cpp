@@ -1,15 +1,54 @@
 // Entry point: argument parsing only, the application lives in ViewerApp.
 #include <cstdio>
 #include <cstdlib>
-
-#if defined(_WIN32)
-#include <windows.h>
-#include <shellapi.h>
-#endif
 #include <cstring>
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+#include <windows.h>
+#include <shlobj.h>
+#include <shellapi.h>
+
+namespace {
+
+// A GUI build has no console, so a crash leaves nothing behind. This handler
+// writes the exception code and the faulting address to crash.log next to the
+// settings; the address minus the module base is a stable RVA to look up.
+LONG WINAPI crashHandler(EXCEPTION_POINTERS* info) {
+  wchar_t dir[MAX_PATH] = {0};
+  if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, dir))) return EXCEPTION_EXECUTE_HANDLER;
+  std::wstring path = std::wstring(dir) + L"\\kikgen-mpc-remote";
+  CreateDirectoryW(path.c_str(), nullptr);
+  path += L"\\crash.log";
+  HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file != INVALID_HANDLE_VALUE) {
+    const DWORD code = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0;
+    const DWORD64 addr =
+        info && info->ExceptionRecord ? DWORD64(info->ExceptionRecord->ExceptionAddress) : 0;
+    const DWORD64 base = DWORD64(GetModuleHandleW(nullptr));
+    char line[256];
+    const int n = wsprintfA(line, "code=0x%08lx addr=0x%p base=0x%p rva=0x%llx\r\n", code,
+                            reinterpret_cast<void*>(addr), reinterpret_cast<void*>(base),
+                            static_cast<unsigned long long>(addr - base));
+    DWORD written = 0;
+    WriteFile(file, line, DWORD(n), &written, nullptr);
+    CloseHandle(file);
+  }
+  return EXCEPTION_EXECUTE_HANDLER;
+}
+
+void installCrashHandler() {
+  SetUnhandledExceptionFilter(&crashHandler);
+}
+
+}  // namespace
+#else
+namespace {
+void installCrashHandler() {}
+}  // namespace
+#endif
 #include "app/viewer_app.h"
 
 namespace {
@@ -43,6 +82,7 @@ std::vector<std::string> argumentsFrom(int argc, char** argv) {
 }  // namespace
 
 int runApp(const std::vector<std::string>& args) {
+  installCrashHandler();
   ui::AppOptions options;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string& a = args[i];

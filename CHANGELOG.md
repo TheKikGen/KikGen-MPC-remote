@@ -29,6 +29,13 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
+### Crash reporting
+* The Windows build has no console and left nothing behind when it died. It now
+  installs an unhandled-exception filter that writes the exception code, the
+  faulting address and its RVA (address minus module base) to
+  `%APPDATA%\kikgen-mpc-remote\crash.log`, plus the first audio frame written
+  to `audio.log`.
+
 ### Crashes reported on Windows
 * The WASAPI sink stored the mix format and then freed it with `CoTaskMemFree`,
   so the block it kept reading (rate, sample width) was dangling. It is now kept
