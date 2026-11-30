@@ -204,17 +204,14 @@ void ViewerApp::onAudio(const mpc::AudioFormat& format, mpc::ByteView data) {
         sample = int16_t(v < -32768 ? -32768 : (v > 32767 ? 32767 : v));
       }
       uint8_t channels = audioFormat_.channels ? audioFormat_.channels : 1;
-      // Resample when the chosen output rate differs from the stream rate.
-      const double ratio = audioFormat_.rate
-                               ? double(sinkRate()) / double(audioFormat_.rate)
-                               : 1.0;
-      if (std::fabs(ratio - 1.0) > 1e-6) {
-        resampler_.process(pcm.data(), pcm.size() / channels, channels, ratio, resampled_);
-        pcm.swap(resampled_);
-        resampled_.clear();
+      const size_t frames = pcm.size() / channels;
+      // The pump feeds the device from its own thread: the network thread must
+      // never block on a slow audio device.
+      if (pump_) {
+        pump_->push(pcm.data(), frames);
+      } else {
+        sink_->write(pcm.data(), frames);
       }
-      size_t frames = pcm.size() / channels;
-      sink_->write(pcm.data(), frames);
       static bool loggedFirstFrame = false;
       if (!loggedFirstFrame) {
         loggedFirstFrame = true;
@@ -286,6 +283,10 @@ void ViewerApp::logAudio(const std::string& text) const {
 }
 
 void ViewerApp::closeAudioSinkLocked() {
+  if (pump_) {
+    pump_->stop();
+    pump_.reset();
+  }
   if (sink_) {
     sink_->close();
     sink_.reset();
@@ -1158,7 +1159,6 @@ void ViewerApp::handleEvent(const plat::Event& e) {
               plat::LockGuard lock(mu_);
               closeAudioSinkLocked();
               lastSinkAttemptMs_ = 0;
-              resampler_.reset();
               if (audio_) updateAudioSink();
             }
           } else if (e.y >= l.panel.y + 354 && e.y < l.panel.y + 378) {

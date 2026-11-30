@@ -81,6 +81,22 @@ software surface.  No framework, no OpenGL.
   renders the real interface once, without a window, which is what the packaged
   smoke test and the documentation screenshots use.
 
+## Audio path
+
+`AudioDecoder` turns a payload into interleaved int16 samples; the application
+applies the volume, then `mpc::AudioPump` owns everything that touches the
+device:
+
+```
+network thread ──push──▶ ring buffer ──▶ pump thread ──resample──▶ AudioSink
+```
+
+The pump thread feeds the sink in small steps, writes silence when the ring is
+empty (no underrun clicks) and steers the resampling ratio from the fill level,
+which corrects the drift between the device clock and the 44.1 kHz stream. The
+sink itself only converts to the hardware format (WASAPI mix format, ALSA
+period); it never blocks the socket path.
+
 ## Platform backends
 
 | Platform | Window | Audio |

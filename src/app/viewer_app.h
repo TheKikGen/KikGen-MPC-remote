@@ -9,6 +9,7 @@
 #include "app/canvas.h"
 #include "app/text_edit.h"
 #include "core/audio_codec.h"
+#include "core/audio_pump.h"
 #include "core/resampler.h"
 #include "core/client.h"
 #include "core/image.h"
@@ -184,8 +185,7 @@ class ViewerApp : public mpc::ClientListener {
   std::vector<plat::AudioDeviceInfo> audioDevices_;
   bool audioDevicesLoaded_ = false;
   int audioDeviceScroll_ = 0;
-  mpc::LinearResampler resampler_;
-  std::vector<int16_t> resampled_;
+  std::unique_ptr<mpc::AudioPump> pump_;
   bool trace_ = false;
   bool pendingRecord_ = false;
   std::string recordPath_;

@@ -29,6 +29,16 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
+### Audio degrading over time
+* The device was fed from the network thread: any slow write stalled the socket,
+  and a fixed 44.1 kHz to 48 kHz ratio let the two clocks drift until the device
+  buffer drained (gaps) or overflowed.
+* A dedicated `mpc::AudioPump` now sits between them: the network thread only
+  appends to a ring buffer, a thread of its own feeds the device in 256-frame
+  steps and keeps it fed with silence when the stream starves. The fill level
+  steers the resampling ratio by up to ±0.2 %, so a clock difference between the
+  device and the stream is corrected continuously instead of accumulating.
+
 ### Crash when toggling audio off and on (Windows)
 * The WASAPI sink called `CoInitializeEx`/`CoUninitialize` as a pair, but a
   sink is opened on the network thread and closed from the interface thread:
