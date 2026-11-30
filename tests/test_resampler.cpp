@@ -7,7 +7,7 @@
 using namespace mpc;
 
 TEST(ratio_one_is_bit_exact) {
-  // At a ratio of exactly 1.0 the JUCE algorithm copies the samples, which is
+  // At a ratio of exactly 1.0 the resampler copies the samples, which is
   // the case the device runs in when its rate matches the stream.
   Resampler rs;
   rs.prepare(2);

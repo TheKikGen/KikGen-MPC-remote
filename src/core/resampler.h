@@ -1,12 +1,12 @@
 // Sample-rate converter for the audio path.
 //
-// The design follows the resampler of the original application (JUCE's
-// ResamplingAudioSource, public domain): pull `round (numSamples * ratio) + 3`
-// input frames, run them through a 2-pole state-variable low-pass whose cutoff
-// follows the ratio (before the interpolation when down-sampling, after it when
-// up-sampling), then interpolate linearly with the carried sub-sample offset. At
-// a ratio of exactly 1.0 the samples are copied untouched, which is the
-// bit-exact case used when the device runs at the stream rate.
+// The design follows the resampler of the original application: pull
+// `round (numSamples * ratio) + 3` input frames, run them through a 2-pole
+// state-variable low-pass whose cutoff follows the ratio (before the
+// interpolation when down-sampling, after it when up-sampling), then interpolate
+// linearly with the carried sub-sample offset. At a ratio of exactly 1.0 the
+// samples are copied untouched, which is the bit-exact case used when the device
+// runs at the stream rate.
 #pragma once
 
 #include <cmath>
@@ -55,7 +55,7 @@ class Resampler {
 
   // Converts `input` (exactly inputFramesFor(outputFrames) frames, interleaved
   // int16) into `outputFrames` interleaved int16 frames. Works in float
-  // internally, like JUCE does.
+  // internally, at the resolution the original uses.
   void process(const int16_t* input, size_t inputFrames, size_t outputFrames,
                std::vector<int16_t>& out) {
     out.clear();
@@ -65,7 +65,7 @@ class Resampler {
       lastRatio_ = ratio_;
     }
 
-    // The device output is float in JUCE; keep the same resolution here.
+    // The audio path works in float; keep that resolution here.
     const size_t needed = outputFrames * channels_;
     scratch_.resize(inputFrames * channels_);
     for (size_t i = 0; i < inputFrames * channels_; ++i) scratch_[i] = float(input[i]) / 32768.0f;
@@ -76,8 +76,7 @@ class Resampler {
     out.resize(needed);
     std::vector<float> dest(needed, 0.0f);
     if (inputFrames < 2) {
-      // Nothing to interpolate: repeat, which is what JUCE's assertions protect
-      // against; a starved block is silence in practice.
+      // Nothing to interpolate: repeat the frame, a starved block is silence.
       for (size_t i = 0; i < outputFrames; ++i)
         for (size_t c = 0; c < channels_; ++c)
           dest[i * channels_ + c] = inputFrames ? scratch_[c] : 0.0f;
@@ -151,7 +150,7 @@ class Resampler {
       const double in = double(*samples);
       double out = coefficients_[0] * in + coefficients_[1] * fs.x1 + coefficients_[2] * fs.x2 -
                    coefficients_[4] * fs.y1 - coefficients_[5] * fs.y2;
-      if (!(out < -1.0e-8 || out > 1.0e-8)) out = 0;  // JUCE_INTEL denormal flush
+      if (!(out < -1.0e-8 || out > 1.0e-8)) out = 0;  // flush denormals
       fs.x2 = fs.x1;
       fs.x1 = in;
       fs.y2 = fs.y1;

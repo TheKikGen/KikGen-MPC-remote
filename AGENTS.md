@@ -10,10 +10,10 @@ automated agents working in it.
   rewriting and force pushes: ask first, and show what would be published
   (`git log origin/main..main`, `git diff --stat`).
 * **The clean-room rule.** This project is an independent reimplementation. It
-  must not link or copy the original application; no UI framework (no JUCE, no
-  Dear ImGui, no Nuklear, no OpenGL). The only third-party code allowed is the
-  vendored, public-domain single-header libraries in `third_party/` and the zstd
-  decoder subset.
+  must not link or copy the original application, and it uses no third-party UI
+  framework and no GPU API (neither the original's toolkit nor any other). The
+  only third-party code allowed is the vendored, public-domain single-header
+  libraries in `third_party/` and the zstd decoder subset.
 * **Repository content is English.** Commit messages, comments, documentation and
   identifiers. Discussion with the owner happens in French.
 * **`~/rea-work/mpc-remote-screen` is read-only analysis material.** It holds the
