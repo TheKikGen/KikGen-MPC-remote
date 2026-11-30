@@ -29,6 +29,16 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
+### Crashes reported on Windows
+* The WASAPI sink stored the mix format and then freed it with `CoTaskMemFree`,
+  so the block it kept reading (rate, sample width) was dangling. It is now kept
+  until the sink closes.
+* The audio sink is now created, closed and written under the same mutex: the
+  interface could reset it from the UI thread while the network thread was
+  writing into it (clicks on AUD, a rate or buffer change, a disconnect).
+* The mix format is validated at open (float, 16, 24 or 32-bit PCM) instead of
+  guessing the sample width, which could write past the buffer.
+
 ### Audio quality on Windows
 * WASAPI shared mode always plays at the **mix format rate** (commonly 48 kHz),
   but the stream is 44.1 kHz: the sink now converts the rate with the same

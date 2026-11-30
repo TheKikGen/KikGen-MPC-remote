@@ -87,11 +87,7 @@ void ViewerApp::onState(mpc::ClientState state, const std::string& detail) {
     control_ = false;
     audio_ = false;
     haveAudioFormat_ = false;
-    if (sink_) {
-      sink_->close();
-      sink_.reset();
-    }
-    sinkOpen_ = false;
+    closeAudioSinkLocked();  // mu_ is already held by onState
     if (recording_) {
       recorder_.close();
       recording_ = false;
@@ -276,6 +272,14 @@ void ViewerApp::logAudio(const std::string& text) const {
   std::fclose(f);
 }
 
+void ViewerApp::closeAudioSinkLocked() {
+  if (sink_) {
+    sink_->close();
+    sink_.reset();
+  }
+  sinkOpen_ = false;
+}
+
 void ViewerApp::refreshAudioDevices() {
   audioDevices_ = plat::listAudioDevices();
   audioDevicesLoaded_ = true;
@@ -290,14 +294,13 @@ void ViewerApp::refreshAudioDevices() {
 void ViewerApp::selectAudioDevice(const std::string& id) {
   settings_.audioDevice = id;
   saveSettings();
-  if (sink_) {
-    sink_->close();
-    sink_.reset();
+  {
+    plat::LockGuard lock(mu_);
+    closeAudioSinkLocked();
+    lastSinkAttemptMs_ = 0;
+    audioError_.clear();
+    if (audio_) updateAudioSink();
   }
-  sinkOpen_ = false;
-  lastSinkAttemptMs_ = 0;
-  audioError_.clear();
-  if (audio_) updateAudioSink();
   if (audio_ && !sinkOpen_) {
     setMessage(audioError_.empty() ? "Cannot open that audio output" : audioError_,
                theme::kAccent, 8000);
@@ -423,6 +426,7 @@ void ViewerApp::doDisconnect() {
   control_ = false;
   audio_ = false;
   haveDescription_ = false;
+  closeAudioSinkLocked();  // mu_ is held by doDisconnect
   if (recording_) {
     recorder_.close();
     recording_ = false;
@@ -472,11 +476,10 @@ void ViewerApp::toggleAudio() {
       setMessage("Asking the device for its audio...", theme::kAccent);
     }
   } else {
-    if (sink_) {
-      sink_->close();
-      sink_.reset();
+    {
+      plat::LockGuard lock(mu_);
+      closeAudioSinkLocked();
     }
-    sinkOpen_ = false;
     setMessage("Audio off", theme::kTextDim);
   }
 }
@@ -1138,14 +1141,13 @@ void ViewerApp::handleEvent(const plat::Event& e) {
               if (kRates[i] == settings_.audioRate) index = i;
             settings_.audioRate = kRates[(index + 1) % 4];
             saveSettings();
-            if (sink_) {
-              sink_->close();
-              sink_.reset();
+            {
+              plat::LockGuard lock(mu_);
+              closeAudioSinkLocked();
+              lastSinkAttemptMs_ = 0;
+              resampler_.reset();
+              if (audio_) updateAudioSink();
             }
-            sinkOpen_ = false;
-            lastSinkAttemptMs_ = 0;
-            resampler_.reset();
-            if (audio_) updateAudioSink();
           } else if (e.y >= l.panel.y + 354 && e.y < l.panel.y + 378) {
             static const int kBuffers[] = {0, 256, 512, 1024, 2048, 4096};
             int index = 0;
@@ -1153,13 +1155,12 @@ void ViewerApp::handleEvent(const plat::Event& e) {
               if (kBuffers[i] == settings_.audioBufferFrames) index = i;
             settings_.audioBufferFrames = kBuffers[(index + 1) % 6];
             saveSettings();
-            if (sink_) {
-              sink_->close();
-              sink_.reset();
+            {
+              plat::LockGuard lock(mu_);
+              closeAudioSinkLocked();
+              lastSinkAttemptMs_ = 0;
+              if (audio_) updateAudioSink();
             }
-            sinkOpen_ = false;
-            lastSinkAttemptMs_ = 0;
-            if (audio_) updateAudioSink();
           } else if (e.y >= l.panel.y + 394 && e.y < l.panel.y + 428) {
             // Clicking the volume bar sets the level directly.
             const int rel = std::max(0, std::min(300, e.x - (l.panel.x + 24)));

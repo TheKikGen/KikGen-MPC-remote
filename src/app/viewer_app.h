@@ -138,6 +138,7 @@ class ViewerApp : public mpc::ClientListener {
   void updateAudioSink();
   void refreshAudioDevices();
   void logAudio(const std::string& text) const;
+  void closeAudioSinkLocked();  // caller holds mu_
   void selectAudioDevice(const std::string& id);
   int sinkRate() const;
   std::string defaultScreenshotName() const;

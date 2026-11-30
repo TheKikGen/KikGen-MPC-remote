@@ -332,14 +332,21 @@ class WasapiSink : public AudioSink {
       close();
       return false;
     }
+    // Kept until close(): WASAPI needs this block for the whole session and
+    // the sink reads its rate and sample width while writing.
     mixFormat_ = mix;
-    CoTaskMemFree(mix);
     float_ = false;
     if (mixFormat_->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
       auto* ext = reinterpret_cast<WAVEFORMATEXTENSIBLE*>(mixFormat_);
       if (IsEqualGUID(ext->SubFormat, kFloatSubtype)) float_ = true;
     } else if (mixFormat_->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) {
       float_ = true;
+    }
+    if (!float_ && mixFormat_->wBitsPerSample != 16 && mixFormat_->wBitsPerSample != 24 &&
+        mixFormat_->wBitsPerSample != 32) {
+      error = "unsupported device format (" + std::to_string(mixFormat_->wBitsPerSample) + " bits)";
+      close();
+      return false;
     }
     // bufferFrames is expressed at the sink rate; 100-ns units for WASAPI.
     const REFERENCE_TIME bufferDuration =
@@ -433,11 +440,13 @@ class WasapiSink : public AudioSink {
             }
           } else if (mixBits_ == 16) {
             reinterpret_cast<int16_t*>(dst)[0] = v;
-          } else {  // 24-bit packed
+          } else if (mixBits_ == 24) {  // packed 24-bit
             const int32_t s24 = int32_t(v) << 8;
             dst[0] = BYTE(s24 & 0xFF);
             dst[1] = BYTE((s24 >> 8) & 0xFF);
             dst[2] = BYTE((s24 >> 16) & 0xFF);
+          } else {  // 32-bit integer container
+            reinterpret_cast<int32_t*>(dst)[0] = int32_t(v) << 16;
           }
         }
         if (peak > peak_) peak_ = peak;
