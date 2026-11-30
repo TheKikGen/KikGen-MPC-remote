@@ -52,6 +52,10 @@ ViewerApp::ViewerApp() : client_(*this) {
   host_.setText(settings_.host);
   port_.setText(std::to_string(settings_.port));
   control_ = settings_.controlOn;
+  {
+    const char* envPath = std::getenv("MPC_SETTINGS_PATH");
+    settingsPath_ = envPath && *envPath ? std::string(envPath) : mpc::defaultSettingsPath();
+  }
   audio_ = settings_.audioOn;
   scaleFit_ = !settings_.actualSize;
   showPassword_ = false;
@@ -168,6 +172,12 @@ void ViewerApp::onAudioFormat(const mpc::AudioFormat& format) {
   decoder_.setFormat(format);
   if (recording_) recorder_.setAudioFormat(format.rate, format.channels);
   if (audio_) updateAudioSink();
+  if (first) {
+    logAudio("device announced audio format " + std::to_string(format.format) + " at " +
+             std::to_string(format.rate) + " Hz, " + std::to_string(format.channels) + " channels");
+    audioRequestMs_ = 0;
+    audioRequestTries_ = 0;
+  }
   if (audio_ && first && sinkOpen_)
     setMessage("Playing the device's audio", theme::kAccentGreen);
 }
@@ -254,6 +264,18 @@ void ViewerApp::saveSettings() {
   settings_.save(path);
 }
 
+void ViewerApp::logAudio(const std::string& text) const {
+  std::string dir = settingsPath_;
+  const size_t slash = dir.find_last_of("/\\");
+  if (slash != std::string::npos) dir.resize(slash);
+  if (dir.empty()) dir = plat::configDir();
+  const std::string path = plat::joinPath(dir, "audio.log");
+  FILE* f = std::fopen(path.c_str(), "a");
+  if (!f) return;
+  std::fprintf(f, "%s %s\n", timestamp("%Y-%m-%d %H:%M:%S").c_str(), text.c_str());
+  std::fclose(f);
+}
+
 void ViewerApp::refreshAudioDevices() {
   audioDevices_ = plat::listAudioDevices();
   audioDevicesLoaded_ = true;
@@ -303,6 +325,7 @@ void ViewerApp::updateAudioSink() {
                           error, settings_.audioDevice, uint32_t(settings_.audioBufferFrames));
   if (!sinkOpen_) {
     audioError_ = error.empty() ? "audio output unavailable" : error;
+    logAudio("sink failed: " + audioError_);
     std::fprintf(stderr, "audio: cannot open '%s': %s\n",
                  settings_.audioDevice.empty() ? "default" : settings_.audioDevice.c_str(),
                  audioError_.c_str());
@@ -331,9 +354,18 @@ std::string ViewerApp::defaultRecordingName() const {
 void ViewerApp::appendHistory() {
   plat::LockGuard lock(mu_);
   uint64_t now = plat::nowMs();
-  if (audio_ && !haveAudioFormat_ && audioRequestMs_ && now - audioRequestMs_ > 4000) {
-    audioRequestMs_ = 0;
-    setMessage("The device is not sharing audio", theme::kAccent, 6000);
+  if (audio_ && !haveAudioFormat_ && audioRequestMs_) {
+    if (audioRequestTries_ < 4 && now - audioRequestMs_ > 2000) {
+      audioRequestTries_ += 1;
+      audioRequestMs_ = now;
+      client_.setAudioEnabled(true);  // ask again: login-time requests get lost
+      logAudio("requesting the audio format again (attempt " +
+               std::to_string(audioRequestTries_) + ")");
+    } else if (audioRequestTries_ >= 4 && now - audioRequestMs_ > 6000) {
+      audioRequestMs_ = 0;
+      setMessage("The device is not sharing audio", theme::kAccent, 8000);
+      logAudio("no audio format after 4 requests");
+    }
   }
   if (lastHistoryMs_ && now - lastHistoryMs_ < 500) return;
   lastHistoryMs_ = now;
@@ -429,12 +461,14 @@ void ViewerApp::toggleAudio() {
   client_.setAudioEnabled(audio_);
   settings_.audioOn = audio_;
   saveSettings();
+  logAudio(std::string("audio toggled ") + (audio_ ? "on" : "off") + ", requesting format mask 0x01");
   if (audio_) {
     if (haveAudioFormat_) {
       updateAudioSink();
       setMessage("Playing the device's audio", theme::kAccentGreen);
     } else {
       audioRequestMs_ = plat::nowMs();
+      audioRequestTries_ = 0;
       setMessage("Asking the device for its audio...", theme::kAccent);
     }
   } else {

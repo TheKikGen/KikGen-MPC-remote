@@ -37,6 +37,11 @@
   shows "Asking the device for its audio...", and switches to "Playing the
   device's audio" when the format arrives (with a timeout message if the device
   stays silent).
+* The audio request is retried every 2 s (up to four times) while no format has
+  been announced: a request sent during login can be dropped by the device.
+* Audio diagnostics go to `audio.log` next to the settings file (for example
+  `%APPDATA%\kikgen-mpc-remote\audio.log` on Windows, which has no console):
+  every toggle, the announced format, the sink that was opened and any error.
 * WASAPI: an already initialised COM apartment (`RPC_E_CHANGED_MODE`) is no
   longer a failure, the buffer-alignment retry (`AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED`)
   is handled, `Start()` is checked, and a stalled device can no longer block the
