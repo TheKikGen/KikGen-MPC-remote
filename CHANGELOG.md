@@ -29,6 +29,17 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
+### Audio quality: one resampling stage, no injected silence
+* The pump no longer writes silence when the ring is momentarily short (that
+  filled the device queue with gaps and chopped the sound); it simply waits, and
+  the device buffer covers the jitter.
+* The sink reports the rate the hardware actually runs at. When it differs from
+  the requested one (WASAPI shared mode always uses the mix format) the sink is
+  reopened at that rate, so the pump is the only place that resamples. Two
+  cascaded linear conversions were audibly degrading the treble.
+* The drift correction only acts outside a 25 % dead band, in 500 ppm steps,
+  instead of following the packet jitter.
+
 ### Audio degrading over time
 * The device was fed from the network thread: any slow write stalled the socket,
   and a fixed 44.1 kHz to 48 kHz ratio let the two clocks drift until the device

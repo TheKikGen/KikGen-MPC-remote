@@ -186,6 +186,7 @@ class ViewerApp : public mpc::ClientListener {
   bool audioDevicesLoaded_ = false;
   int audioDeviceScroll_ = 0;
   std::unique_ptr<mpc::AudioPump> pump_;
+  uint32_t deviceRate_ = 0;  // rate reported by the sink, 0 when unknown
   bool trace_ = false;
   bool pendingRecord_ = false;
   std::string recordPath_;

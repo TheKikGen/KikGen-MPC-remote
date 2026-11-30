@@ -169,6 +169,8 @@ class LinuxSink : public AudioSink {
     return -100.0f;
   }
 
+  uint32_t deviceRate() const override { return pulse_ ? 0 : deviceRate_; }
+
  private:
   bool openPulse(uint32_t rate, uint8_t channels, std::string& error,
                  const std::string& device, uint32_t bufferFrames) {

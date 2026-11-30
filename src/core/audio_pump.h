@@ -11,7 +11,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "core/resampler.h"
@@ -78,11 +81,21 @@ class AudioPump : public plat::Thread {
 
   void setTargetFill(size_t frames) { targetFrames_ = frames; }
 
+  // MPC_PUMP_DUMP=file.raw writes exactly what reaches the device, which makes
+  // the chain verifiable offline (duration, gaps, discontinuities).
+  void dump(const std::vector<int16_t>& data) {
+    if (!dumpChecked_) {
+      dumpChecked_ = true;
+      if (const char* path = std::getenv("MPC_PUMP_DUMP")) dumpPath_ = path;
+      if (!dumpPath_.empty()) dumpFile_ = std::fopen(dumpPath_.c_str(), "wb");
+    }
+    if (dumpFile_) std::fwrite(data.data(), sizeof(int16_t), data.size(), dumpFile_);
+  }
+
  private:
   void run() override {
     running_ = true;
     const double baseRatio = double(sinkRate_) / double(streamRate_);
-    double ratio = baseRatio;
     std::vector<int16_t> chunk;
 
     while (!stop_) {
@@ -91,39 +104,43 @@ class AudioPump : public plat::Thread {
         plat::LockGuard lock(mu_);
         level = count_;
       }
-      // Steer the ring buffer towards its target: a slow deviation of the two
-      // clocks is corrected by resampling slightly faster or slower instead of
-      // letting the buffer drift for minutes.
-      const double error = double(level) - double(targetFrames_);
-      const double correction = std::max(-0.002, std::min(0.002, error / double(targetFrames_) * 0.01));
-      ratio = baseRatio * (1.0 + correction);
+      // Steer the fill level with a dead band: only the slow drift between the
+      // two clocks is corrected (a few hundred ppm), never the jitter of the
+      // packets, which the buffer already absorbs.
+      double correction = 0.0;
+      if (targetFrames_ > 0) {
+        const double error = double(level) - double(targetFrames_);
+        const double span = double(targetFrames_) * 0.25;  // dead band: 25 %
+        if (error > span)
+          correction = 0.0005;
+        else if (error < -span)
+          correction = -0.0005;
+      }
+      const double ratio = baseRatio * (1.0 + correction);
 
-      const size_t want = size_t(256 + std::abs(error) * 0.0);  // 256 input frames per step
+      // Only real audio is written: injecting silence here would fill the
+      // device queue with gaps and chop the sound.
+      std::vector<int16_t> block;
       size_t got = 0;
       {
         plat::LockGuard lock(mu_);
-        got = count_ < want ? count_ : want;
+        got = count_ < kStepFrames ? count_ : kStepFrames;
+        if (got) {
+          block.resize(got * size_t(channels_));
+          for (size_t i = 0; i < got; ++i) {
+            const size_t src = read_ * size_t(channels_);
+            for (size_t c = 0; c < size_t(channels_); ++c)
+              block[i * size_t(channels_) + c] = ring_[src + c];
+            read_ = (read_ + 1) % capacityFrames_;
+            --count_;
+          }
+        }
       }
-      if (got < 64) {  // starved: keep the device fed with silence
-        std::vector<int16_t> silence(size_t(256) * channels_, 0);
-        resampler_.process(silence.data(), size_t(256), int(channels_), ratio, chunk);
-        if (!chunk.empty()) sink_->write(chunk.data(), chunk.size() / size_t(channels_));
-        plat::sleepMs(2);
+      if (!got) {
+        plat::sleepMs(1);  // nothing to play yet; the device buffer covers it
         continue;
       }
 
-      // Copy the available frames out, then write them at the sink rate.
-      std::vector<int16_t> block(got * size_t(channels_));
-      {
-        plat::LockGuard lock(mu_);
-        got = count_ < got ? count_ : got;
-        for (size_t i = 0; i < got; ++i) {
-          const size_t src = read_ * size_t(channels_);
-          for (size_t c = 0; c < size_t(channels_); ++c) block[i * channels_ + c] = ring_[src + c];
-          read_ = (read_ + 1) % capacityFrames_;
-          --count_;
-        }
-      }
       float peak = 0.0f;
       for (int16_t v : block) {
         const float f = v < 0 ? float(-v) / 32768.0f : float(v) / 32768.0f;
@@ -133,8 +150,12 @@ class AudioPump : public plat::Thread {
         plat::LockGuard lock(mu_);
         if (peak > peak_) peak_ = peak;
       }
+
       resampler_.process(block.data(), got, int(channels_), ratio, chunk);
-      if (!chunk.empty()) sink_->write(chunk.data(), chunk.size() / size_t(channels_));
+      if (!chunk.empty()) {
+        dump(chunk);
+        sink_->write(chunk.data(), chunk.size() / size_t(channels_));
+      }
     }
   }
 
@@ -144,6 +165,7 @@ class AudioPump : public plat::Thread {
   uint8_t channels_ = 2;
   size_t capacityFrames_ = 48000;
   size_t targetFrames_ = 9600;  // 200 ms of audio
+  static constexpr size_t kStepFrames = 512;
   mutable plat::Mutex mu_;
   std::vector<int16_t> ring_;
   size_t read_ = 0;
@@ -153,6 +175,9 @@ class AudioPump : public plat::Thread {
   float peak_ = 0.0f;
   bool stop_ = false;
   bool running_ = false;
+  bool dumpChecked_ = false;
+  std::string dumpPath_;
+  FILE* dumpFile_ = nullptr;
   LinearResampler resampler_;
 };
 

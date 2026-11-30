@@ -128,6 +128,9 @@ class AudioSink {
   virtual void write(const int16_t* interleaved, size_t frames) = 0;
   virtual void close() = 0;
   virtual float peakDb() = 0;  // peak since previous call, dBFS
+  // Rate the hardware actually runs at (0 when unknown). When it differs from
+  // the rate passed to open(), the sink is resampling internally.
+  virtual uint32_t deviceRate() const { return 0; }
   static AudioSink* create();  // platform default; never null (null sink fallback)
 };
 

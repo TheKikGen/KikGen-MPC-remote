@@ -338,8 +338,22 @@ void ViewerApp::updateAudioSink() {
   if (now - lastSinkAttemptMs_ < 1500) return;
   lastSinkAttemptMs_ = now;
   std::string error;
-  sinkOpen_ = sink_->open(uint32_t(sinkRate()), audioFormat_.channels ? audioFormat_.channels : 1,
-                          error, settings_.audioDevice, uint32_t(settings_.audioBufferFrames));
+  const uint8_t channels = audioFormat_.channels ? audioFormat_.channels : 1;
+  sinkOpen_ = sink_->open(uint32_t(sinkRate()), channels, error, settings_.audioDevice,
+                          uint32_t(settings_.audioBufferFrames));
+  // When the hardware insists on another rate (WASAPI shared mode uses the mix
+  // format), reopen at that rate so the pump is the only resampling stage.
+  if (sinkOpen_) {
+    const uint32_t hardware = sink_->deviceRate();
+    if (hardware && hardware != uint32_t(sinkRate())) {
+      sink_->close();
+      sinkOpen_ = sink_->open(hardware, channels, error, settings_.audioDevice,
+                              uint32_t(settings_.audioBufferFrames));
+      if (sinkOpen_) deviceRate_ = hardware;
+    } else if (hardware) {
+      deviceRate_ = hardware;
+    }
+  }
   if (!sinkOpen_) {
     audioError_ = error.empty() ? "audio output unavailable" : error;
     logAudio("sink failed: " + audioError_);
@@ -348,6 +362,15 @@ void ViewerApp::updateAudioSink() {
                  audioError_.c_str());
   } else {
     audioError_.clear();
+    if (pump_) {
+      pump_->stop();
+      pump_.reset();
+    }
+    const uint8_t channels = audioFormat_.channels ? audioFormat_.channels : 1;
+    const uint32_t pumpRate = deviceRate_ ? deviceRate_ : uint32_t(sinkRate());
+    pump_.reset(new mpc::AudioPump(sink_.get(), pumpRate, audioFormat_.rate, channels));
+    pump_->setTargetFill(size_t(pumpRate) / 5);  // 200 ms of slack
+    pump_->startPump();
     std::fprintf(stderr,
                  "audio: playing through '%s' at %d Hz (stream %u Hz, %u channels, buffer %s)%s\n",
                  settings_.audioDevice.empty() ? "default" : settings_.audioDevice.c_str(),

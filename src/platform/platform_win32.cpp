@@ -500,6 +500,8 @@ class WasapiSink : public AudioSink {
     }
   }
 
+  uint32_t deviceRate() const override { return deviceRate_; }
+
   float peakDb() override {
     float p = peak_;
     peak_ = 0.0f;
