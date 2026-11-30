@@ -210,8 +210,9 @@ say "smoke-testing the packaged Linux binary"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 "$STAGE_LINUX/bin/kikgen-mpc-remote" --help >/dev/null
-# The shipped GUI must render headlessly (same rasteriser, no window).
-"$STAGE_LINUX/bin/kikgen-mpc-remote" --ui-snapshot "$TMP/ui.png" > "$TMP/ui.log" 2>/dev/null
+# The shipped GUI must render headlessly (same rasteriser, no window). Keep the
+# settings and the log in $TMP so nothing of the test lands in the package.
+MPC_SETTINGS_PATH="$TMP/ui.ini" "$STAGE_LINUX/bin/kikgen-mpc-remote" --ui-snapshot "$TMP/ui.png" > "$TMP/ui.log" 2>/dev/null
 [ -s "$TMP/ui.png" ] || { echo "smoke test: UI screenshot failed" >&2; cat "$TMP/ui.log"; exit 1; }
 if command -v ffprobe >/dev/null 2>&1; then
   UI_SIZE="$(ffprobe -v error -show_entries stream=width,height -of csv=p=0 "$TMP/ui.png")"
@@ -261,6 +262,10 @@ if [ "$(uname -s)" = "Darwin" ] && command -v cmake >/dev/null 2>&1; then
 fi
 
 # ------------------------------------------------------------- archives
+# The smoke tests must not leave settings or logs next to the shipped binary.
+rm -f "$STAGE_LINUX/bin/audio.log" "$STAGE_LINUX/bin/crash.log" "$STAGE_LINUX/bin/RemoteScreenViewer.settings"
+rm -f "$STAGE_WIN/bin/audio.log" "$STAGE_WIN/bin/crash.log" "$STAGE_WIN/bin/RemoteScreenViewer.settings"
+
 say "creating archives"
 (cd "$DIST" && tar -czf "kikgen-mpc-remote-$VERSION-$PLATFORM_LINUX.tar.gz" "kikgen-mpc-remote-$VERSION-$PLATFORM_LINUX")
 if [ "$HAVE_MINGW" = 1 ]; then
