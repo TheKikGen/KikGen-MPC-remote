@@ -26,6 +26,10 @@ struct Settings {
   bool showStats = false;
   bool showAudioMeter = true;
   std::string audioDevice;
+  // Output sample rate; 0 follows the rate the device streams.
+  int audioRate = 0;
+  // Output buffer size in frames; 0 keeps the platform default.
+  int audioBufferFrames = 0;
   bool audioOn = false;
   bool controlOn = false;
   bool actualSize = false;

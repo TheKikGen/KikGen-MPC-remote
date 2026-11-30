@@ -20,6 +20,12 @@
 * `--trace` now also traces packets in the windowed application (it only worked
   in headless mode).
 
+* **Output sample rate** — the settings panel now offers `follow the stream`,
+  44 100, 48 000 and 96 000 Hz, stored in `audioDeviceRate` (the key the original
+  uses). When it differs from the stream rate the audio is resampled
+  (`core/resampler.h`, linear, drift-free fractional position). The original
+  also stores `audioDeviceBufferSize`; the buffer size it not exposed yet.
+
 ### Known limitation
 * The device announces audio format **2 ("Lossless")**, which is a FLAC stream
   with the frame headers replaced by a 10-byte packet header. It is still not

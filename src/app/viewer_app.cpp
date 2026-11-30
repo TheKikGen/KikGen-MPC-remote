@@ -194,6 +194,15 @@ void ViewerApp::onAudio(const mpc::AudioFormat& format, mpc::ByteView data) {
         sample = int16_t(v < -32768 ? -32768 : (v > 32767 ? 32767 : v));
       }
       uint8_t channels = audioFormat_.channels ? audioFormat_.channels : 1;
+      // Resample when the chosen output rate differs from the stream rate.
+      const double ratio = audioFormat_.rate
+                               ? double(sinkRate()) / double(audioFormat_.rate)
+                               : 1.0;
+      if (std::fabs(ratio - 1.0) > 1e-6) {
+        resampler_.process(pcm.data(), pcm.size() / channels, channels, ratio, resampled_);
+        pcm.swap(resampled_);
+        resampled_.clear();
+      }
       size_t frames = pcm.size() / channels;
       sink_->write(pcm.data(), frames);
       static bool loggedFirstFrame = false;
@@ -274,6 +283,11 @@ void ViewerApp::selectAudioDevice(const std::string& id) {
              theme::kAccentGreen);
 }
 
+int ViewerApp::sinkRate() const {
+  if (settings_.audioRate > 0) return settings_.audioRate;
+  return int(audioFormat_.rate ? audioFormat_.rate : 44100);
+}
+
 void ViewerApp::updateAudioSink() {
   if (!haveAudioFormat_ || sinkOpen_) return;
   if (!sink_) sink_.reset(plat::AudioSink::create());
@@ -282,7 +296,7 @@ void ViewerApp::updateAudioSink() {
   if (now - lastSinkAttemptMs_ < 1500) return;
   lastSinkAttemptMs_ = now;
   std::string error;
-  sinkOpen_ = sink_->open(audioFormat_.rate, audioFormat_.channels ? audioFormat_.channels : 1,
+  sinkOpen_ = sink_->open(uint32_t(sinkRate()), audioFormat_.channels ? audioFormat_.channels : 1,
                           error, settings_.audioDevice);
   if (!sinkOpen_) {
     audioError_ = error.empty() ? "audio output unavailable" : error;
@@ -291,10 +305,11 @@ void ViewerApp::updateAudioSink() {
                  audioError_.c_str());
   } else {
     audioError_.clear();
-    std::fprintf(stderr, "audio: playing through '%s' (%u Hz, %u channels)\n",
+    std::fprintf(stderr, "audio: playing through '%s' at %d Hz (stream %u Hz, %u channels)%s\n",
                  settings_.audioDevice.empty() ? "default" : settings_.audioDevice.c_str(),
-                 unsigned(audioFormat_.rate),
-                 unsigned(audioFormat_.channels ? audioFormat_.channels : 1));
+                 sinkRate(), unsigned(audioFormat_.rate),
+                 unsigned(audioFormat_.channels ? audioFormat_.channels : 1),
+                 sinkRate() != int(audioFormat_.rate) ? " [resampled]" : "");
   }
 }
 
@@ -519,7 +534,7 @@ ViewerApp::Layout ViewerApp::layoutFor(int w, int h) const {
 
   int panelW = std::min(640, w - 80);
   int panelH = panel_ == Panel::DeviceInfo ? std::min(470, h - 160) : 300;
-  if (panel_ == Panel::Settings) panelH = std::min(440, h - 120);
+  if (panel_ == Panel::Settings) panelH = std::min(470, h - 110);
   l.panel = {(w - panelW) / 2, (h - panelH) / 2, panelW, panelH};
   l.panelClose = {l.panel.x + l.panel.w - 40, l.panel.y + 10, 30, 26};
 
@@ -842,14 +857,33 @@ void ViewerApp::drawPanel(Canvas& c, const Layout& l) {
       c.text(p.x + 24, listTop + visibleRows * rowH + 2, hint, theme::kTextFaint, 1.3f);
     }
     if (!audioError_.empty()) {
-      c.text(p.x + 24, p.y + 320, ("Audio error: " + audioError_).c_str(), theme::kAccent, 1.4f);
+      c.text(p.x + 24, p.y + 306, ("Audio error: " + audioError_).c_str(), theme::kAccent, 1.4f);
     }
-    c.text(p.x + 24, p.y + 344, "Volume (mouse wheel on the meter)", theme::kTextDim, 1.5f);
-    c.fillRoundRect(p.x + 24, p.y + 366, 300, 8, 4, theme::kFieldBg);
-    c.fillRoundRect(p.x + 24, p.y + 366, int(300 * volume_), 8, 4, theme::kAccent);
+    // Output sample rate (the original stores it in audioDeviceRate).
+    {
+      const Rect row{p.x + 24, p.y + 326, p.w - 48, 22};
+      const bool hovered = row.contains(mouseX_, mouseY_);
+      if (hovered) c.fillRoundRect(row.x, row.y, row.w, row.h, 5, theme::kButtonHover);
+      c.text(row.x + 8, row.y + 3, "Sample rate", theme::kTextDim, 1.5f);
+      std::string value;
+      if (settings_.audioRate > 0) {
+        value = std::to_string(settings_.audioRate) + " Hz";
+        if (haveAudioFormat_ && uint32_t(settings_.audioRate) != audioFormat_.rate)
+          value += " (resampled)";
+      } else {
+        value = "follow the stream";
+        if (haveAudioFormat_ && audioFormat_.rate)
+          value += " (" + std::to_string(audioFormat_.rate) + " Hz)";
+      }
+      c.text(row.x + 150, row.y + 3, value, theme::kText, 1.5f);
+      c.text(row.x + row.w - 16, row.y + 3, ">", theme::kTextFaint, 1.5f);
+    }
+    c.text(p.x + 24, p.y + 358, "Volume (mouse wheel on the meter)", theme::kTextDim, 1.5f);
+    c.fillRoundRect(p.x + 24, p.y + 380, 300, 8, 4, theme::kFieldBg);
+    c.fillRoundRect(p.x + 24, p.y + 380, int(300 * volume_), 8, 4, theme::kAccent);
     char volText[16];
     std::snprintf(volText, sizeof(volText), "%d%%", int(volume_ * 100.0 + 0.5));
-    c.text(p.x + 334, p.y + 360, volText, theme::kTextFaint, 1.4f);
+    c.text(p.x + 334, p.y + 374, volText, theme::kTextFaint, 1.4f);
   } else if (panel_ == Panel::DeviceInfo) {
     row("Device", haveDescription_ ? desc_.name : "unknown", theme::kText);
     if (haveDescription_) {
@@ -1019,7 +1053,22 @@ void ViewerApp::handleEvent(const plat::Event& e) {
               const std::string id = audioDevices_[size_t(index)].id;
               if (id != settings_.audioDevice) selectAudioDevice(id);
             }
-          } else if (e.y >= l.panel.y + 352 && e.y < l.panel.y + 384) {
+          } else if (e.y >= l.panel.y + 326 && e.y < l.panel.y + 350) {
+            static const int kRates[] = {0, 44100, 48000, 96000};
+            int index = 0;
+            for (int i = 0; i < 4; ++i)
+              if (kRates[i] == settings_.audioRate) index = i;
+            settings_.audioRate = kRates[(index + 1) % 4];
+            saveSettings();
+            if (sink_) {
+              sink_->close();
+              sink_.reset();
+            }
+            sinkOpen_ = false;
+            lastSinkAttemptMs_ = 0;
+            resampler_.reset();
+            if (audio_) updateAudioSink();
+          } else if (e.y >= l.panel.y + 366 && e.y < l.panel.y + 400) {
             // Clicking the volume bar sets the level directly.
             const int rel = std::max(0, std::min(300, e.x - (l.panel.x + 24)));
             volume_ = double(rel) / 300.0;

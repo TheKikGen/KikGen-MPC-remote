@@ -110,6 +110,16 @@ bool Settings::load(const std::string& path) {
   getBool("controlOn", controlOn);
   getBool("actualSize", actualSize);
   getStr("audioDevice", audioDevice);
+  auto itRate = kv.find("audioDeviceRate");
+  if (itRate != kv.end()) {
+    const int v = std::atoi(itRate->second.c_str());
+    if (v == 0 || (v >= 8000 && v <= 192000)) audioRate = v;
+  }
+  auto itBuffer = kv.find("audioDeviceBufferSize");
+  if (itBuffer != kv.end()) {
+    const int v = std::atoi(itBuffer->second.c_str());
+    if (v >= 0 && v <= 16384) audioBufferFrames = v;
+  }
   auto itVol = kv.find("volume");
   if (itVol != kv.end()) {
     float v = float(std::atof(itVol->second.c_str()));
@@ -166,6 +176,8 @@ bool Settings::save(const std::string& path) const {
   char vol[32];
   std::snprintf(vol, sizeof(vol), "%.3f", double(volume));
   out += std::string("volume=") + vol + "\n";
+  out += "audioDeviceRate=" + std::to_string(audioRate) + "\n";
+  out += "audioDeviceBufferSize=" + std::to_string(audioBufferFrames) + "\n";
   bool ok = std::fwrite(out.data(), 1, out.size(), f) == out.size();
   std::fclose(f);
   return ok;

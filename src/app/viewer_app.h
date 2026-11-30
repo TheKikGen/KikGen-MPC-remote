@@ -9,6 +9,7 @@
 #include "app/canvas.h"
 #include "app/text_edit.h"
 #include "core/audio_codec.h"
+#include "core/resampler.h"
 #include "core/client.h"
 #include "core/image.h"
 #include "core/mov_recorder.h"
@@ -137,6 +138,7 @@ class ViewerApp : public mpc::ClientListener {
   void updateAudioSink();
   void refreshAudioDevices();
   void selectAudioDevice(const std::string& id);
+  int sinkRate() const;
   std::string defaultScreenshotName() const;
   std::string defaultRecordingName() const;
 
@@ -180,6 +182,8 @@ class ViewerApp : public mpc::ClientListener {
   std::vector<plat::AudioDeviceInfo> audioDevices_;
   bool audioDevicesLoaded_ = false;
   int audioDeviceScroll_ = 0;
+  mpc::LinearResampler resampler_;
+  std::vector<int16_t> resampled_;
   bool trace_ = false;
   bool pendingRecord_ = false;
   std::string recordPath_;

@@ -324,10 +324,15 @@ u8  body[]           // FLAC subframes (no sync code, no frame header, no CRC)
 Captured on a Force with 1797 consecutive packets: the counter advances by
 exactly the previous `samples` value, the body averages 1.5 bytes per sample
 (range 0.8-3.2, i.e. variable-rate lossless), and the first body byte is always
-a valid FLAC subframe header for a 16-bit LPC subframe. Reconstructing the frame
-headers (sync, block size, sample rate, channel assignment, CRCs) is what a
-decoder needs; the channel assignment is not carried on the wire and has to be
-assumed (independent stereo or mid/side).
+a valid FLAC subframe header for a 16-bit LPC subframe.
+
+Wrapping the bodies in synthetic FLAC frame headers (sync `FFF8`, block size
+code 7, 44 100 Hz, 16-bit, CRC-8/CRC-16, `fLaC` + STREAMINFO) makes a stream that
+`ffmpeg` accepts, but decoding stops with *invalid coding type* after a few
+frames: the body is **not** a plain sequence of FLAC subframes, so the original
+must rewrite more than the 14-byte frame header before handing the frame to
+libFLAC. The next step is to read that code path in the original binary (the
+FLAC strings, the audio object and the decode routine) rather than guessing.
 
 ## 11. Input events (observed)
 
