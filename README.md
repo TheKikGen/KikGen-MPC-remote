@@ -11,9 +11,8 @@ font. Networking, audio, video decoding and file formats use the operating syste
 APIs plus a few small single-header libraries (see
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
 
-<p align="center">
-  <img src="docs/images/connected.png" alt="Viewer connected to a device" width="820">
-</p>
+<img width="1163" height="747" alt="image" src="https://github.com/user-attachments/assets/39262d02-1b26-4b3d-80e8-b5dc6a318bf1" />
+
 
 ## Features
 
@@ -29,18 +28,10 @@ APIs plus a few small single-header libraries (see
 | Quality | 8 unit/integration suites plus an end-to-end test against a mock server, no OpenGL, no GPU requirement |
 
 ## Screenshots
+<img width="1158" height="749" alt="image" src="https://github.com/user-attachments/assets/27a6d801-c158-4a81-bc2d-f072125f865d" />
+<img width="1162" height="751" alt="image" src="https://github.com/user-attachments/assets/76e47008-57cb-4e91-9daf-cec80c8c76eb" />
 
-| No device yet | After disconnecting |
-|---|---|
-| ![No connection](docs/images/ui.png) | ![Disconnected](docs/images/disconnected.png) |
 
-| Settings | Device information |
-|---|---|
-| ![Settings](docs/images/settings.png) | ![Device information](docs/images/device-info.png) |
-
-| About |
-|---|
-| ![About](docs/images/about.png) |
 
 ## Supported platforms
 
@@ -185,7 +176,7 @@ docs/         protocol specification, design notes, screenshots
 
 ## Limitations
 
-* The protocol was reconstructed from the shipped binary; behaviour that could
+* The protocol was reconstructed by network analysis; behaviour that could
   not be observed is documented as an assumption in `docs/PROTOCOL.md`
   (notably the IMA ADPCM block layout).
 * The stream is **not encrypted**: anyone on the network path can see the screen,
