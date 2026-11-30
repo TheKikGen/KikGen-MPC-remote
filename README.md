@@ -194,10 +194,10 @@ docs/         protocol specification, design notes, screenshots
   the ALSA PCMs, and PulseAudio/PipeWire is used automatically (through
   `libpulse-simple`, loaded at run time) when no ALSA device can be opened — the
   usual situation in WSL or in a container. `PULSE_SERVER` is honoured.
-* The device announces three audio formats; **only PCM16 (0) and IMA ADPCM (1)
-  are decoded**. Format 2 ("Lossless") is a FLAC stream whose frame headers are
-  replaced by a short packet header (documented in `docs/PROTOCOL.md`); on such
-  a device the audio stays silent until that decoder lands.
+* All three announced audio formats are decoded: PCM16 (0), IMA ADPCM (1) and
+  "Lossless" (2), which is mono FLAC subframes behind a 12-byte packet header.
+  The frame is rebuilt and decoded with the vendored `dr_flac`, and the mono
+  samples are duplicated to the announced two channels (`docs/PROTOCOL.md`).
 * UDP is not used and no audio/video synchronisation is attempted.
 * The **macOS** window (Cocoa) and audio (CoreAudio) backends are new and less
   exercised than the Linux and Windows ones: the CI job builds the bundle and

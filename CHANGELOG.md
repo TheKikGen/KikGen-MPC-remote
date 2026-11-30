@@ -26,10 +26,14 @@
   (`core/resampler.h`, linear, drift-free fractional position). The original
   also stores `audioDeviceBufferSize`; the buffer size it not exposed yet.
 
-### Known limitation
-* The device announces audio format **2 ("Lossless")**, which is a FLAC stream
-  with the frame headers replaced by a 10-byte packet header. It is still not
-  decoded (see `docs/PROTOCOL.md`); PCM16 (0) and IMA ADPCM (1) work.
+### Lossless audio (format 2) decoded
+* The device streams **mono FLAC subframes** behind a 12-byte packet header; the
+  client rebuilds the frame (FLAC marker, STREAMINFO, header and CRCs) and
+  decodes it with the vendored `dr_flac` (public domain), then duplicates the
+  mono samples to the announced channel count. All three announced formats
+  (PCM16, IMA ADPCM, Lossless) now play.
+* The device info panel shows the announced audio format instead of always
+  "PCM 16-bit".
 
 ## 1.0.0 — first public release
 

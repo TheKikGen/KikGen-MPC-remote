@@ -309,30 +309,39 @@ per channel: u16 predictor, u8 step_index, u8 reserved
 then, per channel, ceil(frames/2) bytes of 4-bit nibbles (low nibble first)
 ```
 
-**"Lossless"** — the original binary embeds the reference FLAC decoder
-(`reference libFLAC 1.4.3`, `fLaC`, "FLAC file"), and the payloads carry FLAC
-subframe data with the frame header replaced by a fixed 10-byte packet header:
+**"Lossless"** — FLAC. The device sends one **mono** FLAC subframe per packet
+behind a 12-byte header; the client rebuilds the frame and decodes it.
 
 ```
-u32 sample_counter   // running sample position; the delta equals the previous
-                     // packet's `samples` field
+u32 sample_counter   // running position; the delta equals the previous packet
 u32 flags            // always 0 in the captures
-u16 samples          // samples in this packet: 128, 256, 384, 512 or 640
-u8  body[]           // FLAC subframes (no sync code, no frame header, no CRC)
+u16 samples          // mono frames in this packet: 128, 256, 384, 512 or 640
+u16 unknown          // constant per capture, purpose unidentified
+u8  body[]           // FLAC subframe data (no sync, no frame header, no CRC)
 ```
 
-Captured on a Force with 1797 consecutive packets: the counter advances by
-exactly the previous `samples` value, the body averages 1.5 bytes per sample
-(range 0.8-3.2, i.e. variable-rate lossless), and the first body byte is always
-a valid FLAC subframe header for a 16-bit LPC subframe.
+The stream is 44 100 Hz, 16-bit, one subframe (mono) even though the audio
+format message announces two channels; the client duplicates the samples.
 
-Wrapping the bodies in synthetic FLAC frame headers (sync `FFF8`, block size
-code 7, 44 100 Hz, 16-bit, CRC-8/CRC-16, `fLaC` + STREAMINFO) makes a stream that
-`ffmpeg` accepts, but decoding stops with *invalid coding type* after a few
-frames: the body is **not** a plain sequence of FLAC subframes, so the original
-must rewrite more than the 14-byte frame header before handing the frame to
-libFLAC. The next step is to read that code path in the original binary (the
-FLAC strings, the audio object and the decode routine) rather than guessing.
+A decoder rebuilds the missing parts into a self-contained one-frame stream:
+
+```
+"fLaC" | 80 00 00 22 | STREAMINFO (34 bytes: mono, 44 100 Hz, 16-bit)
+frame header: FF F8, block size code 7 + explicit (samples - 1), rate code 9,
+              channel assignment 0 (mono), sample size code 4 (16-bit),
+              UTF-8 frame number, CRC-8
+body:         body[] as received
+frame footer: CRC-16 over the frame
+```
+
+Verified on 1797 captured packets: `ffmpeg` decodes 782 464 of 783 104 frames
+without coding errors (the remainder is the last partial packet). This is what
+`mpc::AudioDecoder` does for format 2, using the vendored `dr_flac`.
+
+From the original binary: its status formatter (`FUN_14001ac00`) maps the
+format field at `+0x6c8` as 0 = "PCM 16-bit", 1 = "IMA ADPCM", anything else =
+"Lossless", and the image links the reference FLAC decoder
+(`reference libFLAC 1.4.3`).
 
 ## 11. Input events (observed)
 

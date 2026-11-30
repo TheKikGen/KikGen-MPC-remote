@@ -27,3 +27,9 @@ included.
 * **DejaVu fonts** — based on Bitstream Vera Fonts copyright (c) 2003 Bitstream,
   Inc.; DejaVu changes are in the public domain. See the DejaVu licence at
   <https://dejavu-fonts.github.io/License.html>.
+
+## dr_flac
+
+`third_party/dr_flac.h` — FLAC decoder, v0.13.5, by David Reid (mackron).
+Released under a choice of public domain (Unlicense) or MIT No Attribution.
+Used to decode the device's "Lossless" audio format.

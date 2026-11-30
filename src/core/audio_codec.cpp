@@ -1,5 +1,9 @@
 #include "core/audio_codec.h"
 
+#include <cstring>
+
+#include "dr_flac.h"
+
 #include <cmath>
 #include <cstring>
 
@@ -113,8 +117,111 @@ bool AudioDecoder::decode(ByteView payload, std::vector<int16_t>& out) {
     }
     return true;
   }
-  // format 2 ("lossless") is announced by devices but its framing is unknown.
+  if (format_.format == 2) return decodeFlac(payload, out);  // FLAC subframes
   return false;
+}
+
+namespace {
+
+uint8_t flacCrc8(const uint8_t* data, size_t size) {
+  uint8_t crc = 0;
+  for (size_t i = 0; i < size; ++i) {
+    crc ^= data[i];
+    for (int b = 0; b < 8; ++b) crc = uint8_t((crc & 0x80) ? (crc << 1) ^ 0x07 : (crc << 1));
+  }
+  return crc;
+}
+
+uint16_t flacCrc16(const uint8_t* data, size_t size) {
+  uint16_t crc = 0;
+  for (size_t i = 0; i < size; ++i) {
+    crc ^= uint16_t(data[i]) << 8;
+    for (int b = 0; b < 8; ++b)
+      crc = uint16_t((crc & 0x8000) ? (crc << 1) ^ 0x8005 : (crc << 1));
+  }
+  return crc;
+}
+
+void appendUtf8Number(std::vector<uint8_t>& out, uint32_t value) {
+  if (value < 0x80) {
+    out.push_back(uint8_t(value));
+  } else if (value < 0x800) {
+    out.push_back(uint8_t(0xC0 | (value >> 6)));
+    out.push_back(uint8_t(0x80 | (value & 0x3F)));
+  } else if (value < 0x10000) {
+    out.push_back(uint8_t(0xE0 | (value >> 12)));
+    out.push_back(uint8_t(0x80 | ((value >> 6) & 0x3F)));
+    out.push_back(uint8_t(0x80 | (value & 0x3F)));
+  } else {
+    out.push_back(uint8_t(0xF0 | (value >> 18)));
+    out.push_back(uint8_t(0x80 | ((value >> 12) & 0x3F)));
+    out.push_back(uint8_t(0x80 | ((value >> 6) & 0x3F)));
+    out.push_back(uint8_t(0x80 | (value & 0x3F)));
+  }
+}
+
+}  // namespace
+
+bool AudioDecoder::decodeFlac(ByteView payload, std::vector<int16_t>& out) {
+  // Packet layout (see docs/PROTOCOL.md):
+  //   u32 sample counter, u32 flags, u16 frames, u16 unknown, FLAC subframe data
+  constexpr size_t kHeader = 12;
+  if (payload.size <= kHeader + 2) return false;
+  uint16_t frames = uint16_t(payload.data[8] | (payload.data[9] << 8));
+  if (frames == 0) return false;
+
+  // Rebuild a one-frame FLAC stream: marker, STREAMINFO, frame, so the decoder
+  // sees a self-contained unit and no frame numbering has to line up.
+  std::vector<uint8_t> stream;
+  stream.reserve(kHeader + payload.size + 64);
+  stream.insert(stream.end(), {'f', 'L', 'a', 'C'});
+  stream.push_back(0x80);  // last metadata block, STREAMINFO
+  stream.insert(stream.end(), {0x00, 0x00, 0x22});
+  const size_t blockSize = frames;
+  stream.push_back(uint8_t(blockSize >> 8));
+  stream.push_back(uint8_t(blockSize & 0xFF));
+  stream.push_back(uint8_t(blockSize >> 8));
+  stream.push_back(uint8_t(blockSize & 0xFF));
+  stream.insert(stream.end(), 6, 0x00);  // min/max frame size unknown
+  const uint64_t packed = (uint64_t(format_.rate ? format_.rate : 44100) << 44) |
+                          (uint64_t(0) << 41) |  // mono: the device sends one subframe
+                          (uint64_t(15) << 36);  // 16 bits per sample
+  for (int i = 7; i >= 0; --i) stream.push_back(uint8_t((packed >> (i * 8)) & 0xFF));
+  stream.insert(stream.end(), 16, 0x00);  // MD5 unknown
+
+  // Frame header: sync, fixed blocking, explicit 16-bit block size, 44.1 kHz,
+  // mono, 16-bit.
+  const size_t headerStart = stream.size();
+  stream.push_back(0xFF);
+  stream.push_back(0xF8);
+  stream.push_back(uint8_t((7 << 4) | 9));  // block size code 7, sample rate 44100
+  stream.push_back(uint8_t(4 << 1));        // mono, 16-bit
+  appendUtf8Number(stream, flacFrame_++);
+  stream.push_back(uint8_t((blockSize - 1) >> 8));
+  stream.push_back(uint8_t((blockSize - 1) & 0xFF));
+  stream.push_back(flacCrc8(stream.data() + headerStart, stream.size() - headerStart));
+
+  const size_t bodyStart = stream.size();
+  stream.insert(stream.end(), payload.data + kHeader, payload.data + payload.size);
+  const uint16_t crc = flacCrc16(stream.data() + headerStart, stream.size() - bodyStart +
+                                                                   (bodyStart - headerStart));
+  stream.push_back(uint8_t(crc >> 8));
+  stream.push_back(uint8_t(crc & 0xFF));
+
+  drflac* flac = drflac_open_memory(stream.data(), stream.size(), nullptr);
+  if (!flac) return false;
+  std::vector<int16_t> mono;
+  mono.resize(size_t(frames));
+  drflac_uint64 got = drflac_read_pcm_frames_s16(flac, frames, mono.data());
+  drflac_close(flac);
+  if (got == 0) return false;
+
+  // The device announces two channels but sends one subframe; duplicate it.
+  const int channels = format_.channels > 1 ? 2 : 1;
+  out.resize(size_t(got) * size_t(channels));
+  for (size_t i = 0; i < size_t(got); ++i)
+    for (int c = 0; c < channels; ++c) out[i * size_t(channels) + size_t(c)] = mono[i];
+  return true;
 }
 
 float peakDb(const int16_t* samples, size_t count) {

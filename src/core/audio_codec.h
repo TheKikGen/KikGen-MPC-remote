@@ -14,14 +14,18 @@ class AudioDecoder {
   void setFormat(const AudioFormat& format);
   AudioFormat format() const { return format_; }
 
-  // Decodes one audio payload into interleaved int16 samples at format().rate.
-  // The IMA ADPCM block layout is documented in docs/PROTOCOL.md (assumed).
+  // Decodes one audio payload into interleaved int16 samples at format().rate:
+  // PCM 16-bit, IMA ADPCM and the FLAC-based "Lossless" format (see
+  // docs/PROTOCOL.md for the packet layout).
   bool decode(ByteView payload, std::vector<int16_t>& out);
 
  private:
+  bool decodeFlac(ByteView payload, std::vector<int16_t>& out);
+
   AudioFormat format_;
   std::vector<int> imaIndex_;
   std::vector<int> imaPrev_;
+  uint32_t flacFrame_ = 0;
 };
 
 // Peak level over an interleaved buffer, in dBFS (-100 for silence).

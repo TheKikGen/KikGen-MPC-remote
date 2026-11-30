@@ -1,6 +1,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "audio_flac_fixture.h"
 #include "core/audio_codec.h"
 #include "test_util.h"
 
@@ -67,7 +68,36 @@ TEST(ima_adpcm_roundtrip) {
   CHECK_EQ(out.size(), monoPcm.size());
 }
 
-TEST(lossless_is_announced_but_not_decoded) {
+TEST(lossless_flac_is_decoded) {
+  // Real payloads from a Force: 12-byte packet header + one mono FLAC subframe.
+  AudioFormat f;
+  f.rate = 44100;
+  f.channels = 2;
+  f.format = 2;
+  AudioDecoder dec;
+  dec.setFormat(f);
+  std::vector<int16_t> out;
+  struct Packet {
+    const uint8_t* data;
+    size_t size;
+  } packets[] = {{mpc_test::kFlacPayload0, mpc_test::kFlacPayload0Size},
+                 {mpc_test::kFlacPayload1, mpc_test::kFlacPayload1Size},
+                 {mpc_test::kFlacPayload2, mpc_test::kFlacPayload2Size},
+                 {mpc_test::kFlacPayload3, mpc_test::kFlacPayload3Size}};
+  const size_t expectedFrames[] = {256, 256, 384, 384};
+  for (int i = 0; i < 4; ++i) {
+    CHECK(dec.decode(ByteView(packets[i].data, packets[i].size), out));
+    // Mono is duplicated to the announced channel count.
+    CHECK_EQ(out.size(), expectedFrames[i] * 2);
+    int peak = 0;
+    for (int16_t v : out) peak = std::max(peak, std::abs(int(v)));
+    CHECK(peak > 1000);  // real audio, not silence
+    // Both channels carry the same samples.
+    CHECK_EQ(int(out[0]), int(out[1]));
+  }
+}
+
+TEST(lossless_rejects_truncated_packet) {
   AudioFormat f;
   f.rate = 48000;
   f.channels = 2;
@@ -75,7 +105,7 @@ TEST(lossless_is_announced_but_not_decoded) {
   AudioDecoder dec;
   dec.setFormat(f);
   std::vector<int16_t> out;
-  std::vector<uint8_t> wire(64, 0x5a);
+  std::vector<uint8_t> wire(8, 0x5a);
   CHECK(!dec.decode(ByteView(wire), out));
 }
 

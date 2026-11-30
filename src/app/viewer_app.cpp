@@ -905,9 +905,20 @@ void ViewerApp::drawPanel(Canvas& c, const Layout& l) {
     row("Round-trip time", buf, theme::kText);
     std::snprintf(buf, sizeof(buf), "Q %u (0 is best)", unsigned(st.quality));
     row("Quality level", buf, theme::kText);
-    row("Audio format", haveAudioFormat_ ? (audioStatus_[0].empty() ? "PCM 16-bit" : audioStatus_[0])
-                                        : "not offered by the device",
-        haveAudioFormat_ ? theme::kText : theme::kTextFaint);
+    std::string formatText = "not offered by the device";
+    if (haveAudioFormat_) {
+      if (!audioStatus_[0].empty()) {
+        formatText = audioStatus_[0];
+      } else {
+        switch (audioFormat_.format) {
+          case 0: formatText = "PCM 16-bit"; break;
+          case 1: formatText = "IMA ADPCM"; break;
+          case 2: formatText = "Lossless (FLAC)"; break;
+          default: formatText = "format " + std::to_string(audioFormat_.format); break;
+        }
+      }
+    }
+    row("Audio format", formatText, haveAudioFormat_ ? theme::kText : theme::kTextFaint);
     std::snprintf(buf, sizeof(buf), "%.0f dB", double(peakDb_));
     row("Audio level (peak)", buf, theme::kText);
 
