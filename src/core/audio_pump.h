@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-#include "core/juce_resampler.h"
+#include "core/resampler.h"
 #include "platform/platform.h"
 
 namespace mpc {
@@ -194,7 +194,7 @@ class AudioPump : public plat::Thread {
   bool dumpChecked_ = false;
   std::string dumpPath_;
   FILE* dumpFile_ = nullptr;
-  JuceResampler resampler_;
+  Resampler resampler_;
 };
 
 }  // namespace mpc

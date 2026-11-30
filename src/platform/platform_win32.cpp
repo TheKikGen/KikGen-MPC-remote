@@ -462,7 +462,7 @@ class WasapiSink : public AudioSink {
     mixChannels_ = mixFormat_->nChannels ? mixFormat_->nChannels : 2;
     deviceRate_ = mixFormat_->nSamplesPerSec ? mixFormat_->nSamplesPerSec : sourceRate_;
     mixBits_ = mixFormat_->wBitsPerSample ? mixFormat_->wBitsPerSample : 16;
-    resampler_.reset();
+    resampler_.prepare(size_t(channels ? channels : 2));
     if (deviceRate_ != sourceRate_)
       std::fprintf(stderr, "audio: WASAPI device runs at %u Hz, resampling from %u Hz\n",
                    unsigned(deviceRate_), unsigned(sourceRate_));
@@ -481,8 +481,11 @@ class WasapiSink : public AudioSink {
     const int16_t* src = interleaved;
     size_t srcFrames = frames;
     if (deviceRate_ && deviceRate_ != sourceRate_) {
-      resampler_.process(interleaved, frames, int(sourceChannels_),
-                         double(deviceRate_) / double(sourceRate_), scratch_);
+      const double ratio = double(sourceRate_) / double(deviceRate_);
+      resampler_.setRatio(ratio);
+      const size_t outFrames = size_t(double(frames) / ratio);
+      if (!outFrames) return;
+      resampler_.process(interleaved, frames, outFrames, scratch_);
       if (scratch_.empty()) return;
       src = scratch_.data();
       srcFrames = scratch_.size() / size_t(sourceChannels_);
@@ -572,7 +575,7 @@ class WasapiSink : public AudioSink {
   uint32_t deviceRate_ = 44100;
   uint32_t mixBits_ = 16;
   bool autoConverted_ = false;
-  mpc::LinearResampler resampler_;
+  mpc::Resampler resampler_;
   std::vector<int16_t> scratch_;
   bool running_ = false;
   int sourceChannels_ = 2;

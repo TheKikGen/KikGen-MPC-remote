@@ -29,13 +29,12 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
-### Audio: JUCE's resampler, ported
-* The rate conversion is now a port of `juce::ResamplingAudioSource` (JUCE
-  8.0.8), the component the original plays through: pull model, 2-pole
-  state-variable low-pass steered by the ratio, linear interpolation with a
-  carried sub-sample offset. **Bit-exact when the device runs at the stream
-  rate** (ratio 1.0), which is the case Windows now arranges through
-  `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`.
+### Audio: the resampler of the original, in the normal sources
+* `src/core/resampler.h` reproduces the resampler the original plays through:
+  pull model, 2-pole state-variable low-pass steered by the ratio, linear
+  interpolation with a carried sub-sample offset. **Bit-exact when the device
+  runs at the stream rate** (ratio 1.0), which is the case Windows now arranges
+  through `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`.
 * The fill level trims the ratio by ±200 ppm outside a 10 % band, replacing the
   frame-splice hack, which is gone.
 

@@ -148,9 +148,13 @@ class LinuxSink : public AudioSink {
       return;
     }
     if (deviceRate_ && deviceRate_ != sourceRate_ && channels_) {
-      resampler_.process(interleaved, frames, int(channels_),
-                         double(deviceRate_) / double(sourceRate_), scratch_);
-      if (!scratch_.empty()) alsa_.write(scratch_.data(), scratch_.size() / size_t(channels_));
+      const double ratio = double(sourceRate_) / double(deviceRate_);
+      resampler_.setRatio(ratio);
+      const size_t outFrames = size_t(double(frames) / ratio);
+      if (outFrames) {
+        resampler_.process(interleaved, frames, outFrames, scratch_);
+        if (!scratch_.empty()) alsa_.write(scratch_.data(), scratch_.size() / size_t(channels_));
+      }
       return;
     }
     alsa_.write(interleaved, frames);
@@ -213,7 +217,7 @@ class LinuxSink : public AudioSink {
   uint32_t sourceRate_ = 44100;
   uint32_t deviceRate_ = 44100;
   uint8_t channels_ = 2;
-  mpc::LinearResampler resampler_;
+  mpc::Resampler resampler_;
   std::vector<int16_t> scratch_;
   std::string used_;
 };

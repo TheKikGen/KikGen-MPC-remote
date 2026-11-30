@@ -1,7 +1,7 @@
 #include <cmath>
 #include <vector>
 
-#include "core/juce_resampler.h"
+#include "core/resampler.h"
 #include "test_util.h"
 
 using namespace mpc;
@@ -9,7 +9,7 @@ using namespace mpc;
 TEST(ratio_one_is_bit_exact) {
   // At a ratio of exactly 1.0 the JUCE algorithm copies the samples, which is
   // the case the device runs in when its rate matches the stream.
-  JuceResampler rs;
+  Resampler rs;
   rs.prepare(2);
   rs.setRatio(1.0);
   std::vector<int16_t> in(512 * 2);
@@ -25,7 +25,7 @@ TEST(upsampling_keeps_frequency_and_level) {
   // level; the low-pass of the resampler must not chew the signal.
   const double srcRate = 44100.0, dstRate = 48000.0, f = 1000.0;
   const double ratio = srcRate / dstRate;
-  JuceResampler rs;
+  Resampler rs;
   rs.prepare(2);
   rs.setRatio(ratio);
   const size_t outFrames = 1024;
