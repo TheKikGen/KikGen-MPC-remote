@@ -91,11 +91,11 @@ device:
 network thread ──push──▶ ring buffer ──▶ pump thread ──resample──▶ AudioSink
 ```
 
-The pump thread feeds the sink in small steps, writes silence when the ring is
-empty (no underrun clicks) and steers the resampling ratio from the fill level,
-which corrects the drift between the device clock and the 44.1 kHz stream. The
-sink itself only converts to the hardware format (WASAPI mix format, ALSA
-period); it never blocks the socket path.
+The pump thread feeds the sink in small steps and never inserts silence. It does
+not convert either: each backend converts by itself (the WASAPI engine through
+`AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`, PulseAudio/PipeWire on its side, the ALSA
+plug layer), so the samples that leave the decoder reach the hardware
+untouched. The sink never blocks the socket path.
 
 ## Platform backends
 

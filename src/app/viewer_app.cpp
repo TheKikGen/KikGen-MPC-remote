@@ -367,9 +367,12 @@ void ViewerApp::updateAudioSink() {
       pump_.reset();
     }
     const uint8_t channels = audioFormat_.channels ? audioFormat_.channels : 1;
-    const uint32_t pumpRate = deviceRate_ ? deviceRate_ : uint32_t(sinkRate());
-    pump_.reset(new mpc::AudioPump(sink_.get(), pumpRate, audioFormat_.rate, channels));
-    pump_->setTargetFill(size_t(pumpRate) / 5);  // 200 ms of slack
+    // The pump never converts: every sink converts by itself (the WASAPI engine
+    // through AUTOCONVERTPCM, PulseAudio/PipeWire on its side, the ALSA plug
+    // layer). Feeding the device the stream rate keeps the samples untouched.
+    const uint32_t streamRate = audioFormat_.rate ? audioFormat_.rate : 44100;
+    pump_.reset(new mpc::AudioPump(sink_.get(), streamRate, streamRate, channels));
+    pump_->setTargetFill(size_t(streamRate) / 5);  // 200 ms of slack
     pump_->startPump();
     std::fprintf(stderr,
                  "audio: playing through '%s' at %d Hz (stream %u Hz, %u channels, buffer %s)%s\n",

@@ -103,6 +103,7 @@ if(MPC_BUILD_TESTS AND NOT WIN32)
 
   mpc_test(test_sha)
   mpc_test(test_protocol)
+  mpc_test(test_resampler)
   mpc_test(test_integration)
   target_link_libraries(test_integration PRIVATE mpc_testlib)
   mpc_test(test_media)

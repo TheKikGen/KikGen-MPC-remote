@@ -23,6 +23,13 @@
 
 #include <audioclient.h>
 #include <mmdeviceapi.h>
+
+#ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+#define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM 0x80000000
+#endif
+#ifndef AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
+#define AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY 0x08000000
+#endif
 #include <functiondiscoverykeys_devpkey.h>
 #include <propvarutil.h>
 
@@ -353,6 +360,52 @@ class WasapiSink : public AudioSink {
       close();
       return false;
     }
+    // Ask the engine to convert from the stream format to the mix format
+    // (Windows 10+). Its sample-rate converter is far better than anything we
+    // could run per packet, so the stream is then passed through untouched.
+    WAVEFORMATEX clientFormat{};
+    clientFormat.wFormatTag = WAVE_FORMAT_PCM;
+    clientFormat.nChannels = WORD(channels ? channels : 2);
+    clientFormat.nSamplesPerSec = rate ? rate : 44100;
+    clientFormat.wBitsPerSample = 16;
+    clientFormat.nBlockAlign = WORD(clientFormat.nChannels * 2);
+    clientFormat.nAvgBytesPerSec = clientFormat.nSamplesPerSec * clientFormat.nBlockAlign;
+    clientFormat.cbSize = 0;
+    const REFERENCE_TIME wanted = bufferFrames
+                                      ? REFERENCE_TIME(double(bufferFrames) * 10000000.0 /
+                                                       double(clientFormat.nSamplesPerSec))
+                                      : REFERENCE_TIME(2000000);
+    HRESULT converted = client_->Initialize(
+        AUDCLNT_SHAREMODE_SHARED,
+        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, wanted, 0,
+        &clientFormat, nullptr);
+    if (SUCCEEDED(converted)) {
+      mixFormat_ = nullptr;
+      float_ = false;
+      autoConverted_ = true;
+      sourceChannels_ = clientFormat.nChannels;
+      sourceRate_ = clientFormat.nSamplesPerSec;
+      mixChannels_ = clientFormat.nChannels;
+      mixBits_ = 16;
+      deviceRate_ = 0;  // the engine converts, we must not
+      if (FAILED(client_->GetService(IID_IAudioRenderClient,
+                                     reinterpret_cast<void**>(&render_)))) {
+        error = "no render client";
+        close();
+        return false;
+      }
+      const HRESULT started = client_->Start();
+      if (FAILED(started)) {
+        error = "cannot start audio client (0x" + hex(uint32_t(started)) + ")";
+        close();
+        return false;
+      }
+      running_ = true;
+      std::fprintf(stderr, "audio: WASAPI engine converts %u Hz -> mix (%u channels)\n",
+                   unsigned(sourceRate_), unsigned(mixChannels_));
+      return true;
+    }
+
     WAVEFORMATEX* mix = nullptr;
     if (FAILED(client_->GetMixFormat(&mix)) || !mix) {
       error = "cannot read mix format";
@@ -500,7 +553,7 @@ class WasapiSink : public AudioSink {
     }
   }
 
-  uint32_t deviceRate() const override { return deviceRate_; }
+  uint32_t deviceRate() const override { return autoConverted_ ? 0 : deviceRate_; }
 
   float peakDb() override {
     float p = peak_;
@@ -518,6 +571,7 @@ class WasapiSink : public AudioSink {
   uint32_t sourceRate_ = 44100;
   uint32_t deviceRate_ = 44100;
   uint32_t mixBits_ = 16;
+  bool autoConverted_ = false;
   mpc::LinearResampler resampler_;
   std::vector<int16_t> scratch_;
   bool running_ = false;

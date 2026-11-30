@@ -95,29 +95,10 @@ class AudioPump : public plat::Thread {
  private:
   void run() override {
     running_ = true;
-    const double baseRatio = double(sinkRate_) / double(streamRate_);
+    const double ratio = double(sinkRate_) / double(streamRate_);
     std::vector<int16_t> chunk;
 
     while (!stop_) {
-      size_t level = 0;
-      {
-        plat::LockGuard lock(mu_);
-        level = count_;
-      }
-      // Steer the fill level with a dead band: only the slow drift between the
-      // two clocks is corrected (a few hundred ppm), never the jitter of the
-      // packets, which the buffer already absorbs.
-      double correction = 0.0;
-      if (targetFrames_ > 0) {
-        const double error = double(level) - double(targetFrames_);
-        const double span = double(targetFrames_) * 0.25;  // dead band: 25 %
-        if (error > span)
-          correction = 0.0005;
-        else if (error < -span)
-          correction = -0.0005;
-      }
-      const double ratio = baseRatio * (1.0 + correction);
-
       // Only real audio is written: injecting silence here would fill the
       // device queue with gaps and chop the sound.
       std::vector<int16_t> block;

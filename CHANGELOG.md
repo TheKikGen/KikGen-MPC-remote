@@ -29,6 +29,15 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
+### Audio quality: nobody converts but the operating system
+* After reading how the original works (JUCE audio callback + device format
+  negotiation), the samples are now passed through untouched: the WASAPI sink
+  asks the audio engine to convert (`AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` +
+  `SRC_DEFAULT_QUALITY`), PulseAudio/PipeWire convert on their side and the ALSA
+  plug layer does the same. The pump only buffers; it no longer resamples.
+* This removes our interpolator from the audible path. It stayed in front of the
+  device for two builds and was the cause of the poor and degrading quality.
+
 ### Audio quality: one resampling stage, no injected silence
 * The pump no longer writes silence when the ring is momentarily short (that
   filled the device queue with gaps and chopped the sound); it simply waits, and
