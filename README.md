@@ -156,6 +156,13 @@ against `mock_server` (which also validates the recorded `.mov`).
 bash tools/package.sh
 ```
 
+## Working agreement
+
+`AGENTS.md` records the rules for this repository: no `git push` without the
+owner's authorisation, the clean-room constraints (no UI framework, vendored
+single-header libraries only), English repository content, and the read-only
+status of the analysis folder.
+
 ## Repository layout
 
 ```text
@@ -166,6 +173,7 @@ tests/        unit and integration suites plus the mock server
 tools/        per-platform build scripts, packaging, end-to-end test, TCP tap, mock server
 third_party/  vendored single-header libraries and the zstd decoder subset
 docs/         protocol specification, design notes, screenshots
+AGENTS.md     working agreement (push policy, clean-room rules, conventions)
 ```
 
 ## Documentation
