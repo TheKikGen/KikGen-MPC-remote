@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-#include "core/resampler.h"
+#include "core/juce_resampler.h"
 #include "platform/platform.h"
 
 namespace mpc {
@@ -95,63 +95,69 @@ class AudioPump : public plat::Thread {
  private:
   void run() override {
     running_ = true;
-    const double ratio = double(sinkRate_) / double(streamRate_);
+    const double nominalRatio = streamRate_ ? double(streamRate_) / double(sinkRate_ ? sinkRate_ : streamRate_)
+                                            : 1.0;
+    resampler_.prepare(size_t(channels_));
+    resampler_.setRatio(nominalRatio);
     std::vector<int16_t> chunk;
-    (void)ratio;
+    std::vector<int16_t> pulled;
 
     while (!stop_) {
-      // Clock drift: when the ring slowly fills or empties, one frame is
-      // dropped or repeated (a 20 microsecond splice, at most four times a
-      // second) instead of letting the buffer run dry later on.
+      // Fill level drives a slow ratio trim (a few hundred ppm) so the ring
+      // cannot drift away over minutes; inside the dead band the nominal ratio
+      // is used, which at 44.1 kHz to 44.1 kHz means untouched samples.
       size_t level = 0;
       {
         plat::LockGuard lock(mu_);
         level = count_;
       }
-      int splice = 0;  // +1 drop a frame, -1 repeat one
+      double ratio = nominalRatio;
       if (targetFrames_ > 0) {
-        const uint64_t now = plat::nowMs();
-        if (now - lastSpliceMs_ > 250) {
-          const int64_t error = int64_t(level) - int64_t(targetFrames_);
-          if (error > int64_t(targetFrames_ / 4)) {
-            splice = 1;
-            lastSpliceMs_ = now;
-          } else if (error < -int64_t(targetFrames_ / 4)) {
-            splice = -1;
-            lastSpliceMs_ = now;
-          }
-        }
+        const double error = double(level) - double(targetFrames_);
+        const double band = double(targetFrames_) * 0.10;
+        if (error > band)
+          ratio = nominalRatio * 1.0002;
+        else if (error < -band)
+          ratio = nominalRatio * 0.9998;
       }
+      resampler_.setRatio(ratio);
 
-      // Only real audio is written: injecting silence here would fill the
-      // device queue with gaps and chop the sound.
-      std::vector<int16_t> block;
-      size_t got = 0;
+      const size_t outFrames = kStepFrames;
+      const size_t want = resampler_.inputFramesFor(outFrames);
+
+      pulled.clear();
       {
         plat::LockGuard lock(mu_);
-        got = count_ < kStepFrames ? count_ : kStepFrames;
-        if (got) {
-          block.resize(got * size_t(channels_));
-          for (size_t i = 0; i < got; ++i) {
-            if (splice > 0 && i == got - 1 && count_ > 1) {  // drop this frame
-              read_ = (read_ + 1) % capacityFrames_;
-              --count_;
-            }
-            const size_t src = read_ * size_t(channels_);
-            for (size_t c = 0; c < size_t(channels_); ++c)
-              block[i * size_t(channels_) + c] = ring_[src + c];
-            read_ = (read_ + 1) % capacityFrames_;
-            --count_;
-          }
+        const size_t take = count_ < want ? count_ : want;
+        pulled.resize(take * size_t(channels_));
+        for (size_t i = 0; i < take; ++i) {
+          const size_t src = read_ * size_t(channels_);
+          for (size_t c = 0; c < size_t(channels_); ++c)
+            pulled[i * size_t(channels_) + c] = ring_[src + c];
+          read_ = (read_ + 1) % capacityFrames_;
+          --count_;
         }
       }
-      if (!got) {
-        plat::sleepMs(1);  // nothing to play yet; the device buffer covers it
+      const size_t have = pulled.size() / size_t(channels_);
+      if (have < want) {
+        // Not enough audio: put back what was taken and wait. Padding silence
+        // here is what made the first moments of playback sound broken.
+        {
+          plat::LockGuard lock(mu_);
+          for (size_t i = have; i-- > 0;) {
+            read_ = (read_ + capacityFrames_ - 1) % capacityFrames_;
+            ++count_;
+            const size_t dst = read_ * size_t(channels_);
+            for (size_t c = 0; c < size_t(channels_); ++c)
+              ring_[dst + c] = pulled[i * size_t(channels_) + c];
+          }
+        }
+        plat::sleepMs(1);
         continue;
       }
 
       float peak = 0.0f;
-      for (int16_t v : block) {
+      for (int16_t v : pulled) {
         const float f = v < 0 ? float(-v) / 32768.0f : float(v) / 32768.0f;
         if (f > peak) peak = f;
       }
@@ -160,7 +166,7 @@ class AudioPump : public plat::Thread {
         if (peak > peak_) peak_ = peak;
       }
 
-      resampler_.process(block.data(), got, int(channels_), ratio, chunk);
+      resampler_.process(pulled.data(), want, outFrames, chunk);
       if (!chunk.empty()) {
         dump(chunk);
         sink_->write(chunk.data(), chunk.size() / size_t(channels_));
@@ -188,7 +194,7 @@ class AudioPump : public plat::Thread {
   bool dumpChecked_ = false;
   std::string dumpPath_;
   FILE* dumpFile_ = nullptr;
-  LinearResampler resampler_;
+  JuceResampler resampler_;
 };
 
 }  // namespace mpc

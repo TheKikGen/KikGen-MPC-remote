@@ -33,3 +33,13 @@ included.
 `third_party/dr_flac.h` — FLAC decoder, v0.13.5, by David Reid (mackron).
 Released under a choice of public domain (Unlicense) or MIT No Attribution.
 Used to decode the device's "Lossless" audio format.
+
+## JUCE
+
+`src/core/juce_resampler.h` is a reimplementation of the behaviour of
+`juce::ResamplingAudioSource` and `juce::Interpolators::LagrangeTraits`, written
+from the JUCE 8.0.8 sources (https://github.com/juce-framework/JUCE) which are
+published under the GPLv3 or a commercial licence. It is kept in its own file so
+the licensing of the audio resampler can be decided separately from the rest of
+this MIT-licensed project; replace it or obtain a JUCE licence before shipping a
+binary that includes it.
