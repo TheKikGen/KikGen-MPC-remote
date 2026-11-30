@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace plat {
 
@@ -102,10 +103,24 @@ std::string desktopDir();
 std::string joinPath(const std::string& a, const std::string& b);
 
 // ---------------------------------------------------------------- audio
+// One selectable output.  `id` is what settings store and what open() receives;
+// `name` is what the interface shows.
+struct AudioDeviceInfo {
+  std::string id;
+  std::string name;
+};
+
+// Outputs offered by the platform, most useful first.  The list always holds at
+// least one entry (the system default, empty id).
+std::vector<AudioDeviceInfo> listAudioDevices();
+
 class AudioSink {
  public:
   virtual ~AudioSink() {}
-  virtual bool open(uint32_t rate, uint8_t channels, std::string& error) = 0;
+  // `device` empty means "system default"; otherwise one of the ids returned by
+  // listAudioDevices().
+  virtual bool open(uint32_t rate, uint8_t channels, std::string& error,
+                    const std::string& device = std::string()) = 0;
   virtual void write(const int16_t* interleaved, size_t frames) = 0;
   virtual void close() = 0;
   virtual float peakDb() = 0;  // peak since previous call, dBFS

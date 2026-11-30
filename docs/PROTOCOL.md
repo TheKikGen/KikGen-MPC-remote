@@ -309,7 +309,25 @@ per channel: u16 predictor, u8 step_index, u8 reserved
 then, per channel, ceil(frames/2) bytes of 4-bit nibbles (low nibble first)
 ```
 
-**"Lossless"** — framing unknown; reported as announced but not decoded.
+**"Lossless"** — the original binary embeds the reference FLAC decoder
+(`reference libFLAC 1.4.3`, `fLaC`, "FLAC file"), and the payloads carry FLAC
+subframe data with the frame header replaced by a fixed 10-byte packet header:
+
+```
+u32 sample_counter   // running sample position; the delta equals the previous
+                     // packet's `samples` field
+u32 flags            // always 0 in the captures
+u16 samples          // samples in this packet: 128, 256, 384, 512 or 640
+u8  body[]           // FLAC subframes (no sync code, no frame header, no CRC)
+```
+
+Captured on a Force with 1797 consecutive packets: the counter advances by
+exactly the previous `samples` value, the body averages 1.5 bytes per sample
+(range 0.8-3.2, i.e. variable-rate lossless), and the first body byte is always
+a valid FLAC subframe header for a 16-bit LPC subframe. Reconstructing the frame
+headers (sync, block size, sample rate, channel assignment, CRCs) is what a
+decoder needs; the channel assignment is not carried on the wire and has to be
+assumed (independent stereo or mid/side).
 
 ## 11. Input events (observed)
 

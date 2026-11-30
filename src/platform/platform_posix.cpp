@@ -264,12 +264,17 @@ namespace plat {
 namespace {
 class NullAudioSink : public AudioSink {
  public:
-  bool open(uint32_t, uint8_t, std::string&) override { return true; }
+  bool open(uint32_t, uint8_t, std::string&, const std::string& = std::string()) override {
+    return true;
+  }
   void write(const int16_t*, size_t) override {}
   void close() override {}
   float peakDb() override { return -100.0f; }
 };
 }  // namespace
 AudioSink* AudioSink::create() { return new NullAudioSink(); }
+std::vector<AudioDeviceInfo> listAudioDevices() {
+  return {{"", "System default"}};
+}
 }  // namespace plat
 #endif

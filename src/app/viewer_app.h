@@ -135,6 +135,8 @@ class ViewerApp : public mpc::ClientListener {
   bool deviceCoords(int px, int py, const Layout& l, int& dx, int& dy) const;
   void clampPan(const Layout& l);
   void updateAudioSink();
+  void refreshAudioDevices();
+  void selectAudioDevice(const std::string& id);
   std::string defaultScreenshotName() const;
   std::string defaultRecordingName() const;
 
@@ -174,6 +176,10 @@ class ViewerApp : public mpc::ClientListener {
   bool fullscreen_ = false;
   bool recording_ = false;
   bool sinkOpen_ = false;
+  std::string audioError_;
+  std::vector<plat::AudioDeviceInfo> audioDevices_;
+  bool audioDevicesLoaded_ = false;
+  int audioDeviceScroll_ = 0;
   bool trace_ = false;
   bool pendingRecord_ = false;
   std::string recordPath_;

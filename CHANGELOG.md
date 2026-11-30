@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Audio output
+* **Audio output can be chosen in the settings.** The list comes from the
+  platform: ALSA PCM names on Linux (`snd_device_name_hint`), WASAPI render
+  endpoints with their friendly names on Windows, the system output on macOS.
+  The selection is stored in `audioDevice` and applied immediately, reopening
+  the sink.
+* **PulseAudio fallback (Linux).** Many systems (WSL, containers) have no ALSA
+  card but do run a PulseAudio/PipeWire server; `libpulse-simple` is now opened
+  with `dlopen` and used when no ALSA PCM opens, honouring `PULSE_SERVER`.
+* **Volume wheel fixed**: the direction was inverted and the status-bar hit area
+  is now large enough; the wheel also works over the volume bar in Settings and
+  over the output list to scroll it.
+* **Diagnostics**: the backend actually used is logged (`audio: opened ALSA
+  PCM …` / `audio: opened PulseAudio …`), the first decoded frame is logged, and
+  the sink error is shown in the Settings panel instead of failing silently.
+* `--trace` now also traces packets in the windowed application (it only worked
+  in headless mode).
+
+### Known limitation
+* The device announces audio format **2 ("Lossless")**, which is a FLAC stream
+  with the frame headers replaced by a 10-byte packet header. It is still not
+  decoded (see `docs/PROTOCOL.md`); PCM16 (0) and IMA ADPCM (1) work.
+
 ## 1.0.0 — first public release
 
 First complete, framework-free build of the viewer, published as

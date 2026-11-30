@@ -22,7 +22,7 @@ APIs plus a few small single-header libraries (see
 | Protocol | remote-screen **v2** over TCP (default port 7447): greeting and version check, mutual **HMAC-SHA256** authentication (iteration-derived key, server challenge), screen description, tile updates with acknowledgements, ping/RTT, audio format and data, refusal/close reasons |
 | Video | 16-bit / 24-bit / 32-bit tiles, raw / LZ4 / JPEG / Zstandard-wrapped / solid-colour, fit-to-window or 1:1 with panning, letterboxing, frame-rate statistics |
 | Remote control | mouse move, left/right buttons, wheel, keyboard scan codes and text input, "show mouse presses" overlay |
-| Audio | PCM 16-bit and IMA ADPCM playback through ALSA (Linux) or WASAPI (Windows), volume, peak level meter |
+| Audio | PCM 16-bit and IMA ADPCM playback through the output chosen in Settings (ALSA or PulseAudio/PipeWire on Linux, WASAPI on Windows, CoreAudio on macOS), volume, peak level meter |
 | Capture | PNG screenshots and QuickTime `.mov` recording (Motion JPEG video + PCM audio) straight to the desktop |
 | Interface | toolbar, status bar, Settings / Device Information / About panels, `File` and `View` menus, recent-host drop-down, keyboard shortcuts, full screen, branded "no connection" screen |
 | Persistence | INI settings with the original key names, recent hosts with device model/serial/firmware; the password is never stored |
@@ -190,7 +190,14 @@ docs/         protocol specification, design notes, screenshots
   (notably the IMA ADPCM block layout).
 * The stream is **not encrypted**: anyone on the network path can see the screen,
   the audio and the input. Authentication protects access, not confidentiality.
-* The audio output device is the system default; there is no device picker.
+* **Audio output** is selectable in the settings panel. On Linux the list holds
+  the ALSA PCMs, and PulseAudio/PipeWire is used automatically (through
+  `libpulse-simple`, loaded at run time) when no ALSA device can be opened — the
+  usual situation in WSL or in a container. `PULSE_SERVER` is honoured.
+* The device announces three audio formats; **only PCM16 (0) and IMA ADPCM (1)
+  are decoded**. Format 2 ("Lossless") is a FLAC stream whose frame headers are
+  replaced by a short packet header (documented in `docs/PROTOCOL.md`); on such
+  a device the audio stays silent until that decoder lands.
 * UDP is not used and no audio/video synchronisation is attempted.
 * The **macOS** window (Cocoa) and audio (CoreAudio) backends are new and less
   exercised than the Linux and Windows ones: the CI job builds the bundle and

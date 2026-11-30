@@ -22,6 +22,8 @@
 
 #include <audioclient.h>
 #include <mmdeviceapi.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <propvarutil.h>
 
 #include <algorithm>
 #include <cmath>
@@ -277,7 +279,8 @@ class WasapiSink : public AudioSink {
  public:
   ~WasapiSink() override { close(); }
 
-  bool open(uint32_t rate, uint8_t channels, std::string& error) override {
+  bool open(uint32_t rate, uint8_t channels, std::string& error,
+            const std::string& deviceId) override {
     close();
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return false;
     comInitialized_ = true;
@@ -290,10 +293,18 @@ class WasapiSink : public AudioSink {
       return false;
     }
     IMMDevice* device = nullptr;
-    HRESULT hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    HRESULT hr = S_OK;
+    if (!deviceId.empty()) hr = enumerator->GetDevice(widen(deviceId).c_str(), &device);
+    if (deviceId.empty() || FAILED(hr) || !device) {
+      if (device) {
+        device->Release();
+        device = nullptr;
+      }
+      hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    }
     enumerator->Release();
     if (FAILED(hr) || !device) {
-      error = "no default output device";
+      error = deviceId.empty() ? "no default output device" : "output device not found";
       close();
       return false;
     }
@@ -419,6 +430,51 @@ class WasapiSink : public AudioSink {
 };
 
 }  // namespace
+
+std::vector<AudioDeviceInfo> listAudioDevices() {
+  std::vector<AudioDeviceInfo> out;
+  out.push_back({"", "System default"});
+  if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return out;
+  IMMDeviceEnumerator* enumerator = nullptr;
+  if (FAILED(CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL,
+                              IID_IMMDeviceEnumerator,
+                              reinterpret_cast<void**>(&enumerator)))) {
+    CoUninitialize();
+    return out;
+  }
+  IMMDeviceCollection* collection = nullptr;
+  if (SUCCEEDED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection)) &&
+      collection) {
+    UINT count = 0;
+    collection->GetCount(&count);
+    for (UINT i = 0; i < count; ++i) {
+      IMMDevice* device = nullptr;
+      if (FAILED(collection->Item(i, &device)) || !device) continue;
+      LPWSTR id = nullptr;
+      std::string name = "Output device";
+      if (SUCCEEDED(device->GetId(&id)) && id) {
+        IPropertyStore* store = nullptr;
+        if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &store)) && store) {
+          PROPVARIANT value;
+          PropVariantInit(&value);
+          if (SUCCEEDED(store->GetValue(PKEY_Device_FriendlyName, &value)) &&
+              value.vt == VT_LPWSTR && value.pwszVal) {
+            name = narrow(value.pwszVal);
+          }
+          PropVariantClear(&value);
+          store->Release();
+        }
+        out.push_back({narrow(id), name});
+        CoTaskMemFree(id);
+      }
+      device->Release();
+    }
+    collection->Release();
+  }
+  enumerator->Release();
+  CoUninitialize();
+  return out;
+}
 
 AudioSink* AudioSink::create() { return new WasapiSink(); }
 

@@ -27,7 +27,9 @@ class CoreAudioSink : public AudioSink {
  public:
   ~CoreAudioSink() override { close(); }
 
-  bool open(uint32_t rate, uint8_t channels, std::string& error) override {
+  bool open(uint32_t rate, uint8_t channels, std::string& error,
+            const std::string& device) override {
+    (void)device;  // AudioQueue always follows the system output device
     close();
     if (rate == 0) rate = 48000;
     if (channels == 0) channels = 2;
@@ -154,6 +156,12 @@ class CoreAudioSink : public AudioSink {
 }  // namespace
 
 AudioSink* AudioSink::create() { return new CoreAudioSink(); }
+
+std::vector<AudioDeviceInfo> listAudioDevices() {
+  // AudioQueue plays to the current system output; CoreAudio's device list
+  // would need AudioObjectGetPropertyData, which is not wired up yet.
+  return {{"", "System output"}};
+}
 
 }  // namespace plat
 
