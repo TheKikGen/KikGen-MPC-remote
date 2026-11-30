@@ -294,6 +294,17 @@ std::string desktopDir() {
 // ------------------------------------------------------------------- audio
 namespace {
 
+// COM is a per-thread apartment: initialise once per thread and never call
+// CoUninitialize (the sink can be opened on the network thread and closed from
+// the UI thread, which used to unbalance the wrong apartment).
+bool ensureComInitialised() {
+  static thread_local int state = 0;  // 0 unknown, 1 ready, -1 unavailable
+  if (state != 0) return state > 0;
+  const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  state = (SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE) ? 1 : -1;
+  return state > 0;
+}
+
 std::string hex(uint32_t v) {
   char buf[16];
   std::snprintf(buf, sizeof(buf), "%08x", v);
@@ -332,12 +343,10 @@ class WasapiSink : public AudioSink {
   bool open(uint32_t rate, uint8_t channels, std::string& error,
             const std::string& deviceId, uint32_t bufferFrames) override {
     close();
-    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (FAILED(com) && com != RPC_E_CHANGED_MODE) {
-      error = "cannot initialise COM (0x" + hex(uint32_t(com)) + ")";
+    if (!ensureComInitialised()) {
+      error = "cannot initialise COM";
       return false;
     }
-    comInitialized_ = SUCCEEDED(com);  // RPC_E_CHANGED_MODE: somebody else's apartment
     HRESULT hr = openAudioClient(deviceId, &client_);
     if (FAILED(hr) || !client_) {
       error = deviceId.empty() ? "no default output device" : "output device not found";
@@ -489,10 +498,6 @@ class WasapiSink : public AudioSink {
       CoTaskMemFree(mixFormat_);
       mixFormat_ = nullptr;
     }
-    if (comInitialized_) {
-      CoUninitialize();
-      comInitialized_ = false;
-    }
   }
 
   float peakDb() override {
@@ -513,7 +518,6 @@ class WasapiSink : public AudioSink {
   uint32_t mixBits_ = 16;
   mpc::LinearResampler resampler_;
   std::vector<int16_t> scratch_;
-  bool comInitialized_ = false;
   bool running_ = false;
   int sourceChannels_ = 2;
   int mixChannels_ = 2;
@@ -525,14 +529,11 @@ class WasapiSink : public AudioSink {
 std::vector<AudioDeviceInfo> listAudioDevices() {
   std::vector<AudioDeviceInfo> out;
   out.push_back({"", "System default"});
-  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  if (FAILED(com) && com != RPC_E_CHANGED_MODE) return out;
-  const bool ownApartment = SUCCEEDED(com);  // never uninitialise somebody else's
+  if (!ensureComInitialised()) return out;
   IMMDeviceEnumerator* enumerator = nullptr;
   if (FAILED(CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL,
                               IID_IMMDeviceEnumerator,
                               reinterpret_cast<void**>(&enumerator)))) {
-    if (ownApartment) CoUninitialize();
     return out;
   }
   IMMDeviceCollection* collection = nullptr;
@@ -565,7 +566,6 @@ std::vector<AudioDeviceInfo> listAudioDevices() {
     collection->Release();
   }
   enumerator->Release();
-  if (ownApartment) CoUninitialize();
   return out;
 }
 

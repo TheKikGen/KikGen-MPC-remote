@@ -51,10 +51,13 @@ LONG WINAPI crashHandler(EXCEPTION_POINTERS* info) {
     const DWORD64 addr =
         info && info->ExceptionRecord ? DWORD64(info->ExceptionRecord->ExceptionAddress) : 0;
     const DWORD64 base = DWORD64(GetModuleHandleW(nullptr));
+    const unsigned long long rva = addr - base;
     char line[256];
-    const int n = wsprintfA(line, "code=0x%08lx addr=0x%p base=0x%p rva=0x%llx\r\n", code,
-                            reinterpret_cast<void*>(addr), reinterpret_cast<void*>(base),
-                            static_cast<unsigned long long>(addr - base));
+    const int n = wsprintfA(line,
+                            "code=0x%08lx addr=0x%p base=0x%p rva_hi=0x%08lx rva_lo=0x%08lx\r\n",
+                            code, reinterpret_cast<void*>(addr), reinterpret_cast<void*>(base),
+                            static_cast<unsigned long>(rva >> 32),
+                            static_cast<unsigned long>(rva & 0xFFFFFFFFull));
     DWORD written = 0;
     WriteFile(file, line, DWORD(n), &written, nullptr);
     CloseHandle(file);

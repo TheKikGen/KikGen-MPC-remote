@@ -29,6 +29,15 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
+### Crash when toggling audio off and on (Windows)
+* The WASAPI sink called `CoInitializeEx`/`CoUninitialize` as a pair, but a
+  sink is opened on the network thread and closed from the interface thread:
+  the `CoUninitialize` unbalanced the wrong apartment, and the next COM call
+  crashed (`0xc0000005`). COM is now initialised once per thread and never torn
+  down, which is the documented practice for a long-lived application.
+* The crash report wrote `rva=0xlx`: `wsprintfA` has no `%llx`, so the RVA is
+  logged as two 32-bit halves.
+
 ### Portable files: settings and logs next to the executable
 * `RemoteScreenViewer.settings`, `audio.log` and `crash.log` now live in the
   folder of the executable, so a copy of the folder keeps its host, password and
