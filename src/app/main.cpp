@@ -25,16 +25,27 @@ LONG WINAPI crashHandler(EXCEPTION_POINTERS* info) {
     const size_t slash = dir.find_last_of(L"\\/");
     if (slash != std::wstring::npos) path = dir.substr(0, slash) + L"\\crash.log";
   }
-  if (path.empty()) {
+  HANDLE file = INVALID_HANDLE_VALUE;
+  if (!path.empty())
+    file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    // The executable folder can be read-only: fall back to %APPDATA% then %TEMP%.
     wchar_t dir[MAX_PATH] = {0};
-    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, dir)))
-      return EXCEPTION_EXECUTE_HANDLER;
-    std::wstring base = std::wstring(dir) + L"\\kikgen-mpc-remote";
-    CreateDirectoryW(base.c_str(), nullptr);
-    path = base + L"\\crash.log";
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, dir))) {
+      std::wstring base = std::wstring(dir) + L"\\kikgen-mpc-remote";
+      CreateDirectoryW(base.c_str(), nullptr);
+      file = CreateFileW((base + L"\\crash.log").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ,
+                         nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    }
   }
-  HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
-                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    wchar_t tmp[MAX_PATH] = {0};
+    if (GetTempPathW(MAX_PATH, tmp) > 0)
+      file = CreateFileW((std::wstring(tmp) + L"\\kikgen-mpc-remote-crash.log").c_str(),
+                         FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+  }
   if (file != INVALID_HANDLE_VALUE) {
     const DWORD code = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0;
     const DWORD64 addr =

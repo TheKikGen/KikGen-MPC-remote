@@ -247,6 +247,8 @@ std::string executableDir() {
   return slash == std::string::npos ? std::string() : path.substr(0, slash);
 }
 
+std::string tempDir() { return "/tmp"; }
+
 std::string desktopDir() {
   std::string home = envOr("HOME", ".");
   std::string desktop = joinPath(home, "Desktop");

@@ -276,6 +276,15 @@ std::string executableDir() {
   return slash == std::string::npos ? std::string() : path.substr(0, slash);
 }
 
+std::string tempDir() {
+  wchar_t buffer[MAX_PATH] = {0};
+  const DWORD n = GetTempPathW(MAX_PATH, buffer);
+  if (n == 0 || n > MAX_PATH) return "";
+  std::string path = narrow(std::wstring(buffer, n));
+  while (!path.empty() && (path.back() == '\\' || path.back() == '/')) path.pop_back();
+  return path;
+}
+
 std::string desktopDir() {
   wchar_t buffer[MAX_PATH] = {0};
   if (FAILED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, buffer))) return "";

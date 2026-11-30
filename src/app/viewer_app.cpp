@@ -56,6 +56,7 @@ ViewerApp::ViewerApp() : client_(*this) {
     const char* envPath = std::getenv("MPC_SETTINGS_PATH");
     settingsPath_ = envPath && *envPath ? std::string(envPath) : mpc::defaultSettingsPath();
   }
+  logAudio("settings file: " + settingsPath_);
   audio_ = settings_.audioOn;
   scaleFit_ = !settings_.actualSize;
   showPassword_ = false;
@@ -263,15 +264,25 @@ void ViewerApp::saveSettings() {
 }
 
 void ViewerApp::logAudio(const std::string& text) const {
+  std::vector<std::string> dirs;
   std::string dir = settingsPath_;
   const size_t slash = dir.find_last_of("/\\");
   if (slash != std::string::npos) dir.resize(slash);
-  if (dir.empty()) dir = plat::configDir();
-  const std::string path = plat::joinPath(dir, "audio.log");
-  FILE* f = std::fopen(path.c_str(), "a");
-  if (!f) return;
-  std::fprintf(f, "%s %s\n", timestamp("%Y-%m-%d %H:%M:%S").c_str(), text.c_str());
-  std::fclose(f);
+  if (!dir.empty()) dirs.push_back(dir);
+  const std::string user = plat::configDir();
+  if (!user.empty()) dirs.push_back(user);
+  const std::string tmp = plat::tempDir();
+  if (!tmp.empty()) dirs.push_back(tmp);
+
+  const std::string line = timestamp("%Y-%m-%d %H:%M:%S") + " " + text + "\n";
+  for (const std::string& d : dirs) {
+    const std::string path = plat::joinPath(d, "audio.log");
+    FILE* f = std::fopen(path.c_str(), "a");
+    if (!f) continue;
+    std::fputs(line.c_str(), f);
+    std::fclose(f);
+    return;  // one copy is enough
+  }
 }
 
 void ViewerApp::closeAudioSinkLocked() {
