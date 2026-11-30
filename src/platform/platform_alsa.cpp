@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "core/resampler.h"
 #include "platform/platform.h"
 #include "platform/platform_pulse.h"
 
@@ -32,7 +33,7 @@ class AlsaPcm {
   ~AlsaPcm() { close(); }
 
   bool open(const std::string& name, uint32_t rate, uint8_t channels, std::string& error,
-            uint32_t bufferFrames) {
+            uint32_t bufferFrames, unsigned& negotiatedRate) {
     close();
     int rc = snd_pcm_open(&pcm_, name.c_str(), SND_PCM_STREAM_PLAYBACK, 0);
     if (rc < 0) {
@@ -60,6 +61,7 @@ class AlsaPcm {
     }
     snd_pcm_prepare(pcm_);
     rate_ = r;
+    negotiatedRate = r;
     channels_ = channels;
     return true;
   }
@@ -119,10 +121,15 @@ class LinuxSink : public AudioSink {
     snd_lib_error_set_handler(&quietAlsaError);
     for (const std::string& name : candidates) {
       std::string why;
-      if (alsa_.open(name, rate, channels, why, bufferFrames)) {
+      unsigned negotiated = 0;
+      if (alsa_.open(name, rate, channels, why, bufferFrames, negotiated)) {
         snd_lib_error_set_handler(nullptr);
         error.clear();
         used_ = name;
+        sourceRate_ = rate ? rate : 44100;
+        deviceRate_ = negotiated ? negotiated : sourceRate_;
+        channels_ = channels ? channels : 1;
+        resampler_.reset();
         std::fprintf(stderr, "audio: opened ALSA PCM '%s' (%s)\n", name.c_str(),
                      aux_info(name).c_str());
         return true;
@@ -138,9 +145,15 @@ class LinuxSink : public AudioSink {
   void write(const int16_t* interleaved, size_t frames) override {
     if (pulse_) {
       pulse_->write(interleaved, frames);
-    } else {
-      alsa_.write(interleaved, frames);
+      return;
     }
+    if (deviceRate_ && deviceRate_ != sourceRate_ && channels_) {
+      resampler_.process(interleaved, frames, int(channels_),
+                         double(deviceRate_) / double(sourceRate_), scratch_);
+      if (!scratch_.empty()) alsa_.write(scratch_.data(), scratch_.size() / size_t(channels_));
+      return;
+    }
+    alsa_.write(interleaved, frames);
   }
 
   void close() override {
@@ -195,6 +208,11 @@ class LinuxSink : public AudioSink {
 
   AlsaPcm alsa_;
   std::unique_ptr<AudioSink> pulse_;
+  uint32_t sourceRate_ = 44100;
+  uint32_t deviceRate_ = 44100;
+  uint8_t channels_ = 2;
+  mpc::LinearResampler resampler_;
+  std::vector<int16_t> scratch_;
   std::string used_;
 };
 

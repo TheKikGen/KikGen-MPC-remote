@@ -1,5 +1,6 @@
 // Win32 backend for the platform layer: threads, sockets, paths, WASAPI audio
 // and a GDI window presenting the software canvas.
+#include "core/resampler.h"
 #include "platform/platform.h"
 
 #if defined(_WIN32)
@@ -370,7 +371,14 @@ class WasapiSink : public AudioSink {
       return false;
     }
     sourceChannels_ = channels ? channels : 1;
+    sourceRate_ = rate ? rate : 44100;
     mixChannels_ = mixFormat_->nChannels ? mixFormat_->nChannels : 2;
+    deviceRate_ = mixFormat_->nSamplesPerSec ? mixFormat_->nSamplesPerSec : sourceRate_;
+    mixBits_ = mixFormat_->wBitsPerSample ? mixFormat_->wBitsPerSample : 16;
+    resampler_.reset();
+    if (deviceRate_ != sourceRate_)
+      std::fprintf(stderr, "audio: WASAPI device runs at %u Hz, resampling from %u Hz\n",
+                   unsigned(deviceRate_), unsigned(sourceRate_));
     HRESULT started = client_->Start();
     if (FAILED(started)) {
       error = "cannot start audio client (0x" + hex(uint32_t(started)) + ")";
@@ -383,9 +391,18 @@ class WasapiSink : public AudioSink {
 
   void write(const int16_t* interleaved, size_t frames) override {
     if (!running_ || !client_ || !render_ || frames == 0) return;
+    const int16_t* src = interleaved;
+    size_t srcFrames = frames;
+    if (deviceRate_ && deviceRate_ != sourceRate_) {
+      resampler_.process(interleaved, frames, int(sourceChannels_),
+                         double(deviceRate_) / double(sourceRate_), scratch_);
+      if (scratch_.empty()) return;
+      src = scratch_.data();
+      srcFrames = scratch_.size() / size_t(sourceChannels_);
+    }
     size_t offset = 0;
     int stalls = 0;
-    while (offset < frames && stalls < 50) {
+    while (offset < srcFrames && stalls < 50) {
       UINT32 padding = 0;
       client_->GetCurrentPadding(&padding);
       UINT32 bufferFrames = 0;
@@ -396,21 +413,31 @@ class WasapiSink : public AudioSink {
         ++stalls;
         continue;
       }
-      size_t take = std::min<size_t>(available, frames - offset);
+      size_t take = std::min<size_t>(available, srcFrames - offset);
       BYTE* data = nullptr;
       if (FAILED(render_->GetBuffer(UINT32(take), &data))) break;
-      const int16_t* src = interleaved + offset * size_t(sourceChannels_);
+      const size_t bytesPerSample = size_t(mixBits_) / 8;
       for (size_t i = 0; i < take; ++i) {
         float peak = 0;
         for (int c = 0; c < int(mixChannels_); ++c) {
-          int sc = c < sourceChannels_ ? c : (sourceChannels_ == 1 ? 0 : 0);
-          int16_t v = src[i * size_t(sourceChannels_) + size_t(sc)];
-          float f = float(v) / 32768.0f;
-          if (fabsf(f) > peak) peak = fabsf(f);
-          if (float_) {
-            reinterpret_cast<float*>(data)[i * mixChannels_ + size_t(c)] = f;
-          } else {
-            reinterpret_cast<int16_t*>(data)[i * mixChannels_ + size_t(c)] = v;
+          const size_t sc = size_t(c) < size_t(sourceChannels_) ? size_t(c) : 0;
+          const int16_t v = src[(offset + i) * size_t(sourceChannels_) + sc];
+          const float f = float(v) / 32768.0f;
+          if (std::fabs(f) > peak) peak = std::fabs(f);
+          BYTE* dst = data + ((offset + i) * size_t(mixChannels_) + size_t(c)) * bytesPerSample;
+          if (float_ || mixBits_ == 32) {
+            if (float_) {
+              reinterpret_cast<float*>(dst)[0] = f;
+            } else {
+              reinterpret_cast<int32_t*>(dst)[0] = int32_t(v) << 16;
+            }
+          } else if (mixBits_ == 16) {
+            reinterpret_cast<int16_t*>(dst)[0] = v;
+          } else {  // 24-bit packed
+            const int32_t s24 = int32_t(v) << 8;
+            dst[0] = BYTE(s24 & 0xFF);
+            dst[1] = BYTE((s24 >> 8) & 0xFF);
+            dst[2] = BYTE((s24 >> 16) & 0xFF);
           }
         }
         if (peak > peak_) peak_ = peak;
@@ -454,6 +481,11 @@ class WasapiSink : public AudioSink {
   IAudioRenderClient* render_ = nullptr;
   WAVEFORMATEX* mixFormat_ = nullptr;
   bool float_ = false;
+  uint32_t sourceRate_ = 44100;
+  uint32_t deviceRate_ = 44100;
+  uint32_t mixBits_ = 16;
+  mpc::LinearResampler resampler_;
+  std::vector<int16_t> scratch_;
   bool comInitialized_ = false;
   bool running_ = false;
   int sourceChannels_ = 2;

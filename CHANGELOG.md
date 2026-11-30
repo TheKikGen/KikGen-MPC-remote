@@ -29,6 +29,17 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
+### Audio quality on Windows
+* WASAPI shared mode always plays at the **mix format rate** (commonly 48 kHz),
+  but the stream is 44.1 kHz: the sink now converts the rate with the same
+  fractional resampler used elsewhere, and writes the samples in the mix
+  format's own width (16-bit, 24-bit packed, 32-bit integer or float). Before
+  this the 44.1 kHz samples were written into a 48 kHz stream, which played at
+  the wrong speed and starved the buffer.
+* ALSA negotiates a rate with `snd_pcm_hw_params_set_rate_near`; when the device
+  picks a different one the sink resamples as well instead of playing the wrong
+  speed.
+
 ### Enabling audio from the toolbar
 * Clicking **AUD** refused to start playback when no audio format had been
   announced yet, which is the normal state after connecting: the app showed
