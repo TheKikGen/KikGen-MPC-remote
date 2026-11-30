@@ -29,6 +29,19 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
+### Enabling audio from the toolbar
+* Clicking **AUD** refused to start playback when no audio format had been
+  announced yet, which is the normal state after connecting: the app showed
+  "The device is not sharing audio". The format is only announced once the
+  device has been asked for its audio, so the guard is gone; the app now asks,
+  shows "Asking the device for its audio...", and switches to "Playing the
+  device's audio" when the format arrives (with a timeout message if the device
+  stays silent).
+* WASAPI: an already initialised COM apartment (`RPC_E_CHANGED_MODE`) is no
+  longer a failure, the buffer-alignment retry (`AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED`)
+  is handled, `Start()` is checked, and a stalled device can no longer block the
+  network thread. Device enumeration only shuts down the apartment it created.
+
 ### Audio works: the client now asks for PCM
 * The second byte of the audio request (`0x0D`) is a **format mask**, not a
   constant: `0x01` PCM 16-bit, `0x02` IMA ADPCM, `0x04` "lossless". The original

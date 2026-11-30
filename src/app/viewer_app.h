@@ -204,6 +204,7 @@ class ViewerApp : public mpc::ClientListener {
   uint64_t lastFrameMs_ = 0;
   uint64_t recordingStartMs_ = 0;
   uint64_t lastSinkAttemptMs_ = 0;
+  uint64_t audioRequestMs_ = 0;
   int framesApplied_ = 0;
   int recordedFrames_ = 0;
   double volume_ = 1.0;

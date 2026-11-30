@@ -275,6 +275,37 @@ std::string desktopDir() {
 // ------------------------------------------------------------------- audio
 namespace {
 
+std::string hex(uint32_t v) {
+  char buf[16];
+  std::snprintf(buf, sizeof(buf), "%08x", v);
+  return buf;
+}
+
+HRESULT openAudioClient(const std::string& deviceId, IAudioClient** out) {
+  *out = nullptr;
+  IMMDeviceEnumerator* enumerator = nullptr;
+  if (FAILED(CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL,
+                              IID_IMMDeviceEnumerator,
+                              reinterpret_cast<void**>(&enumerator))))
+    return E_FAIL;
+  IMMDevice* device = nullptr;
+  HRESULT hr = S_OK;
+  if (!deviceId.empty()) hr = enumerator->GetDevice(widen(deviceId).c_str(), &device);
+  if (deviceId.empty() || FAILED(hr) || !device) {
+    if (device) {
+      device->Release();
+      device = nullptr;
+    }
+    hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+  }
+  enumerator->Release();
+  if (FAILED(hr) || !device) return FAILED(hr) ? hr : E_FAIL;
+  hr = device->Activate(IID_IAudioClient, CLSCTX_ALL, nullptr,
+                        reinterpret_cast<void**>(out));
+  device->Release();
+  return hr;
+}
+
 class WasapiSink : public AudioSink {
  public:
   ~WasapiSink() override { close(); }
@@ -282,37 +313,15 @@ class WasapiSink : public AudioSink {
   bool open(uint32_t rate, uint8_t channels, std::string& error,
             const std::string& deviceId, uint32_t bufferFrames) override {
     close();
-    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return false;
-    comInitialized_ = true;
-    IMMDeviceEnumerator* enumerator = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL,
-                                IID_IMMDeviceEnumerator,
-                                reinterpret_cast<void**>(&enumerator)))) {
-      error = "no audio device enumerator";
-      close();
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(com) && com != RPC_E_CHANGED_MODE) {
+      error = "cannot initialise COM (0x" + hex(uint32_t(com)) + ")";
       return false;
     }
-    IMMDevice* device = nullptr;
-    HRESULT hr = S_OK;
-    if (!deviceId.empty()) hr = enumerator->GetDevice(widen(deviceId).c_str(), &device);
-    if (deviceId.empty() || FAILED(hr) || !device) {
-      if (device) {
-        device->Release();
-        device = nullptr;
-      }
-      hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
-    }
-    enumerator->Release();
-    if (FAILED(hr) || !device) {
-      error = deviceId.empty() ? "no default output device" : "output device not found";
-      close();
-      return false;
-    }
-    hr = device->Activate(IID_IAudioClient, CLSCTX_ALL, nullptr,
-                          reinterpret_cast<void**>(&client_));
-    device->Release();
+    comInitialized_ = SUCCEEDED(com);  // RPC_E_CHANGED_MODE: somebody else's apartment
+    HRESULT hr = openAudioClient(deviceId, &client_);
     if (FAILED(hr) || !client_) {
-      error = "cannot activate audio client";
+      error = deviceId.empty() ? "no default output device" : "output device not found";
       close();
       return false;
     }
@@ -337,8 +346,20 @@ class WasapiSink : public AudioSink {
                      : REFERENCE_TIME(2000000);
     HRESULT init = client_->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, bufferDuration, 0, mixFormat_,
                                        nullptr);
+    if (init == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) {
+      // Shared mode wants a buffer aligned on the engine period.
+      UINT32 aligned = 0;
+      if (SUCCEEDED(client_->GetBufferSize(&aligned)) && aligned) {
+        const REFERENCE_TIME period = REFERENCE_TIME(double(aligned) * 10000000.0 /
+                                                     double(mixFormat_->nSamplesPerSec));
+        client_->Release();
+        client_ = nullptr;
+        if (SUCCEEDED(openAudioClient(deviceId, &client_)))
+          init = client_->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, period, 0, mixFormat_, nullptr);
+      }
+    }
     if (FAILED(init)) {
-      error = "cannot initialise audio client";
+      error = "cannot initialise audio client (0x" + hex(uint32_t(init)) + ")";
       close();
       return false;
     }
@@ -350,7 +371,12 @@ class WasapiSink : public AudioSink {
     }
     sourceChannels_ = channels ? channels : 1;
     mixChannels_ = mixFormat_->nChannels ? mixFormat_->nChannels : 2;
-    client_->Start();
+    HRESULT started = client_->Start();
+    if (FAILED(started)) {
+      error = "cannot start audio client (0x" + hex(uint32_t(started)) + ")";
+      close();
+      return false;
+    }
     running_ = true;
     return true;
   }
@@ -358,7 +384,8 @@ class WasapiSink : public AudioSink {
   void write(const int16_t* interleaved, size_t frames) override {
     if (!running_ || !client_ || !render_ || frames == 0) return;
     size_t offset = 0;
-    while (offset < frames) {
+    int stalls = 0;
+    while (offset < frames && stalls < 50) {
       UINT32 padding = 0;
       client_->GetCurrentPadding(&padding);
       UINT32 bufferFrames = 0;
@@ -366,6 +393,7 @@ class WasapiSink : public AudioSink {
       UINT32 available = bufferFrames > padding ? bufferFrames - padding : 0;
       if (available == 0) {
         Sleep(2);
+        ++stalls;
         continue;
       }
       size_t take = std::min<size_t>(available, frames - offset);
@@ -438,12 +466,14 @@ class WasapiSink : public AudioSink {
 std::vector<AudioDeviceInfo> listAudioDevices() {
   std::vector<AudioDeviceInfo> out;
   out.push_back({"", "System default"});
-  if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return out;
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  if (FAILED(com) && com != RPC_E_CHANGED_MODE) return out;
+  const bool ownApartment = SUCCEEDED(com);  // never uninitialise somebody else's
   IMMDeviceEnumerator* enumerator = nullptr;
   if (FAILED(CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL,
                               IID_IMMDeviceEnumerator,
                               reinterpret_cast<void**>(&enumerator)))) {
-    CoUninitialize();
+    if (ownApartment) CoUninitialize();
     return out;
   }
   IMMDeviceCollection* collection = nullptr;
@@ -476,7 +506,7 @@ std::vector<AudioDeviceInfo> listAudioDevices() {
     collection->Release();
   }
   enumerator->Release();
-  CoUninitialize();
+  if (ownApartment) CoUninitialize();
   return out;
 }
 

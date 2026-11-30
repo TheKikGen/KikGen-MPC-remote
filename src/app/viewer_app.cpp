@@ -162,11 +162,14 @@ void ViewerApp::onUpdate(const mpc::Update& update) {
 
 void ViewerApp::onAudioFormat(const mpc::AudioFormat& format) {
   plat::LockGuard lock(mu_);
+  const bool first = !haveAudioFormat_;
   audioFormat_ = format;
   haveAudioFormat_ = true;
   decoder_.setFormat(format);
   if (recording_) recorder_.setAudioFormat(format.rate, format.channels);
   if (audio_) updateAudioSink();
+  if (audio_ && first && sinkOpen_)
+    setMessage("Playing the device's audio", theme::kAccentGreen);
 }
 
 void ViewerApp::onAudioStatus(const std::string& a, const std::string& b,
@@ -328,6 +331,10 @@ std::string ViewerApp::defaultRecordingName() const {
 void ViewerApp::appendHistory() {
   plat::LockGuard lock(mu_);
   uint64_t now = plat::nowMs();
+  if (audio_ && !haveAudioFormat_ && audioRequestMs_ && now - audioRequestMs_ > 4000) {
+    audioRequestMs_ = 0;
+    setMessage("The device is not sharing audio", theme::kAccent, 6000);
+  }
   if (lastHistoryMs_ && now - lastHistoryMs_ < 500) return;
   lastHistoryMs_ = now;
   mpc::ClientStats s = client_.stats();
@@ -416,17 +423,20 @@ void ViewerApp::toggleAudio() {
     setMessage("Play the device's audio here (connect first)", theme::kTextDim);
     return;
   }
-  if (!audio_ && !haveAudioFormat_) {
-    setMessage("The device is not sharing audio", theme::kAccent);
-    return;
-  }
+  // The audio format is only announced once the device has been asked for its
+  // audio, so this must not refuse to enable audio when no format is known yet.
   audio_ = !audio_;
   client_.setAudioEnabled(audio_);
   settings_.audioOn = audio_;
   saveSettings();
   if (audio_) {
-    updateAudioSink();
-    setMessage("Playing the device's audio", theme::kAccentGreen);
+    if (haveAudioFormat_) {
+      updateAudioSink();
+      setMessage("Playing the device's audio", theme::kAccentGreen);
+    } else {
+      audioRequestMs_ = plat::nowMs();
+      setMessage("Asking the device for its audio...", theme::kAccent);
+    }
   } else {
     if (sink_) {
       sink_->close();
