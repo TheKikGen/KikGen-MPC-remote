@@ -16,11 +16,23 @@ namespace {
 // writes the exception code and the faulting address to crash.log next to the
 // settings; the address minus the module base is a stable RVA to look up.
 LONG WINAPI crashHandler(EXCEPTION_POINTERS* info) {
-  wchar_t dir[MAX_PATH] = {0};
-  if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, dir))) return EXCEPTION_EXECUTE_HANDLER;
-  std::wstring path = std::wstring(dir) + L"\\kikgen-mpc-remote";
-  CreateDirectoryW(path.c_str(), nullptr);
-  path += L"\\crash.log";
+  std::wstring path;
+  // Prefer the folder of the executable (portable), fall back to %APPDATA%.
+  wchar_t exe[MAX_PATH] = {0};
+  const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  if (n > 0 && n < MAX_PATH) {
+    std::wstring dir(exe, n);
+    const size_t slash = dir.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) path = dir.substr(0, slash) + L"\\crash.log";
+  }
+  if (path.empty()) {
+    wchar_t dir[MAX_PATH] = {0};
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, dir)))
+      return EXCEPTION_EXECUTE_HANDLER;
+    std::wstring base = std::wstring(dir) + L"\\kikgen-mpc-remote";
+    CreateDirectoryW(base.c_str(), nullptr);
+    path = base + L"\\crash.log";
+  }
   HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
                             OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (file != INVALID_HANDLE_VALUE) {

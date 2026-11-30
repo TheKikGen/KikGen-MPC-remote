@@ -79,6 +79,16 @@ Options: `-DMPC_BUILD_APP=OFF` (library and tests only),
 (macOS minimum, default 11.0).  The test suite and the end-to-end test run on
 Linux and macOS; the Windows build is verified by the binary it produces.
 
+## Where the settings and logs live
+
+`RemoteScreenViewer.settings`, `audio.log` and `crash.log` are written **next to
+the executable**, so the application is portable: copy the folder and it keeps
+its host, password and audio choices. An existing per-user file is moved there
+on first run, and when the folder is read-only (for example under Program
+Files) the per-user directory is used instead (`~/.config/kikgen-mpc-remote`,
+`%APPDATA%\kikgen-mpc-remote`, `~/Library/Application Support/kikgen-mpc-remote`).
+Set `MPC_SETTINGS_PATH` to force a specific file.
+
 ## Run
 
 ```sh

@@ -229,6 +229,24 @@ std::string configDir() {
   return dir;
 }
 
+std::string executableDir() {
+#if defined(__APPLE__)
+  char buf[4096] = {0};
+  uint32_t size = sizeof(buf);
+  if (_NSGetExecutablePath(buf, &size) != 0) return "";
+  char resolved[PATH_MAX] = {0};
+  if (!realpath(buf, resolved)) return "";
+  std::string path(resolved);
+#else
+  char buf[4096] = {0};
+  const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+  if (n <= 0) return "";
+  std::string path(buf, size_t(n));
+#endif
+  const size_t slash = path.find_last_of('/');
+  return slash == std::string::npos ? std::string() : path.substr(0, slash);
+}
+
 std::string desktopDir() {
   std::string home = envOr("HOME", ".");
   std::string desktop = joinPath(home, "Desktop");

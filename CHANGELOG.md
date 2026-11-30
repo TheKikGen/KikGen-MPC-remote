@@ -29,6 +29,14 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
+### Portable files: settings and logs next to the executable
+* `RemoteScreenViewer.settings`, `audio.log` and `crash.log` now live in the
+  folder of the executable, so a copy of the folder keeps its host, password and
+  audio choices. An existing per-user settings file is copied there on first
+  run (nothing is lost), and a read-only folder (Program Files) falls back to
+  the per-user directory.
+* `plat::executableDir()` provides that location on Linux, macOS and Windows.
+
 ### Crash reporting
 * The Windows build has no console and left nothing behind when it died. It now
   installs an unhandled-exception filter that writes the exception code, the

@@ -196,12 +196,60 @@ void Settings::rememberHost(const RecentHost& entry, size_t maxEntries) {
   if (recentHosts.size() > maxEntries) recentHosts.resize(maxEntries);
 }
 
+namespace {
+
+bool fileExists(const std::string& path) {
+  FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) return false;
+  std::fclose(f);
+  return true;
+}
+
+bool directoryWritable(const std::string& dir) {
+  if (dir.empty()) return false;
+  const std::string probe = plat::joinPath(dir, ".kikgen-write-test");
+  FILE* f = std::fopen(probe.c_str(), "wb");
+  if (!f) return false;
+  std::fclose(f);
+  std::remove(probe.c_str());
+  return true;
+}
+
+}  // namespace
+
 std::string defaultSettingsPath() {
-  // MPC_SETTINGS_PATH lets the automated checks (and portable installs) pick a
-  // private settings file instead of the per-user one.
+  // MPC_SETTINGS_PATH lets the automated checks pick a private settings file.
   if (const char* override = std::getenv("MPC_SETTINGS_PATH"))
     if (*override) return std::string(override);
-  return plat::joinPath(plat::configDir(), "RemoteScreenViewer.settings");
+
+  // Portable by default: the settings live next to the executable, so a copy of
+  // the folder keeps its host, password and audio choices. An existing file in
+  // the per-user directory still wins (no settings lost on upgrade), and an
+  // unwritable directory (Program Files, a read-only mount) falls back to it.
+  const std::string exeDir = plat::executableDir();
+  const std::string portable = exeDir.empty()
+                                   ? std::string()
+                                   : plat::joinPath(exeDir, "RemoteScreenViewer.settings");
+  const std::string user = plat::joinPath(plat::configDir(), "RemoteScreenViewer.settings");
+  if (!portable.empty() && fileExists(portable)) return portable;
+  if (directoryWritable(exeDir)) {
+    // Move an existing per-user configuration next to the executable so the
+    // host, password and audio choices survive the change of location.
+    if (fileExists(user)) {
+      FILE* in = std::fopen(user.c_str(), "rb");
+      FILE* out = in ? std::fopen(portable.c_str(), "wb") : nullptr;
+      if (out) {
+        char buffer[4096];
+        size_t n = 0;
+        while ((n = std::fread(buffer, 1, sizeof(buffer), in)) > 0)
+          std::fwrite(buffer, 1, n, out);
+        std::fclose(out);
+      }
+      if (in) std::fclose(in);
+    }
+    return portable;
+  }
+  return user;
 }
 
 }  // namespace mpc

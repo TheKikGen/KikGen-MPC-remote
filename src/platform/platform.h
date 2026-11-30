@@ -99,6 +99,7 @@ class Socket {
 
 // ---------------------------------------------------------------- paths
 std::string configDir();   // created on demand, may be empty on failure
+std::string executableDir();  // directory holding the running binary, may be empty
 std::string desktopDir();
 std::string joinPath(const std::string& a, const std::string& b);
 

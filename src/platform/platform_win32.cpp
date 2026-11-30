@@ -267,6 +267,15 @@ std::string configDir() {
   return narrow(dir);
 }
 
+std::string executableDir() {
+  wchar_t buffer[MAX_PATH] = {0};
+  const DWORD n = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) return "";
+  std::string path = narrow(std::wstring(buffer, n));
+  const size_t slash = path.find_last_of("\\/");
+  return slash == std::string::npos ? std::string() : path.substr(0, slash);
+}
+
 std::string desktopDir() {
   wchar_t buffer[MAX_PATH] = {0};
   if (FAILED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, buffer))) return "";
