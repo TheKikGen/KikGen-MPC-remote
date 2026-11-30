@@ -91,8 +91,11 @@ device:
 network thread ──push──▶ ring buffer ──▶ pump thread ──resample──▶ AudioSink
 ```
 
-The pump thread feeds the sink in small steps and never inserts silence. It does
-not convert either: each backend converts by itself (the WASAPI engine through
+The pump thread feeds the sink in small steps and never inserts silence. A slow
+clock difference is corrected by dropping or repeating a single frame when the
+ring drifts beyond a quarter of its target (a 20 us splice, at most four times a
+second), the same idea as the timebase correction of JUCE's transport source. It
+does not convert either: each backend converts by itself (the WASAPI engine through
 `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`, PulseAudio/PipeWire on its side, the ALSA
 plug layer), so the samples that leave the decoder reach the hardware
 untouched. The sink never blocks the socket path.

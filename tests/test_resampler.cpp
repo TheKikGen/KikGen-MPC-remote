@@ -7,7 +7,7 @@
 using namespace mpc;
 
 TEST(ratio_one_is_identity) {
-  Resampler rs;
+  LinearResampler rs;
   std::vector<int16_t> in = {0, 100, -100, 2000, -2000, 32767, -32768, 7, 8, 9};
   std::vector<int16_t> out;
   rs.process(in.data(), in.size() / 2, 2, 1.0, out);
@@ -19,7 +19,7 @@ TEST(upsampling_keeps_the_frequency) {
   // 1 kHz at 44.1 kHz converted to 48 kHz must still be 1 kHz, at full level,
   // across block boundaries (a phase slip would show as a level drop or a jump).
   const double srcRate = 44100.0, dstRate = 48000.0, f = 1000.0;
-  Resampler rs;
+  LinearResampler rs;
   std::vector<int16_t> in(256 * 2), out;
   double phase = 0.0;
   double maxAbs = 0.0, maxJump = 0.0, prev = 0.0;

@@ -29,6 +29,16 @@
   the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
   CoreAudio.
 
+### Clock drift: the sound no longer degrades over time
+* With the samples handed to the OS untouched, nothing followed the device clock
+  any more: the ring buffer slowly filled or emptied, and after a minute or two
+  the device starved - the reported degradation.
+* The pump now watches the fill level and, when it drifts more than a quarter of
+  the target, drops or repeats **one frame** (a 20 microsecond splice, at most
+  four times a second). That is the JUCE-style timebase correction the original
+  does with its resampler, without putting an interpolator of ours in front of
+  the device again.
+
 ### Audio quality: nobody converts but the operating system
 * After reading how the original works (JUCE audio callback + device format
   negotiation), the samples are now passed through untouched: the WASAPI sink

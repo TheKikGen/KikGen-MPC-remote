@@ -97,8 +97,32 @@ class AudioPump : public plat::Thread {
     running_ = true;
     const double ratio = double(sinkRate_) / double(streamRate_);
     std::vector<int16_t> chunk;
+    (void)ratio;
 
     while (!stop_) {
+      // Clock drift: when the ring slowly fills or empties, one frame is
+      // dropped or repeated (a 20 microsecond splice, at most four times a
+      // second) instead of letting the buffer run dry later on.
+      size_t level = 0;
+      {
+        plat::LockGuard lock(mu_);
+        level = count_;
+      }
+      int splice = 0;  // +1 drop a frame, -1 repeat one
+      if (targetFrames_ > 0) {
+        const uint64_t now = plat::nowMs();
+        if (now - lastSpliceMs_ > 250) {
+          const int64_t error = int64_t(level) - int64_t(targetFrames_);
+          if (error > int64_t(targetFrames_ / 4)) {
+            splice = 1;
+            lastSpliceMs_ = now;
+          } else if (error < -int64_t(targetFrames_ / 4)) {
+            splice = -1;
+            lastSpliceMs_ = now;
+          }
+        }
+      }
+
       // Only real audio is written: injecting silence here would fill the
       // device queue with gaps and chop the sound.
       std::vector<int16_t> block;
@@ -109,6 +133,10 @@ class AudioPump : public plat::Thread {
         if (got) {
           block.resize(got * size_t(channels_));
           for (size_t i = 0; i < got; ++i) {
+            if (splice > 0 && i == got - 1 && count_ > 1) {  // drop this frame
+              read_ = (read_ + 1) % capacityFrames_;
+              --count_;
+            }
             const size_t src = read_ * size_t(channels_);
             for (size_t c = 0; c < size_t(channels_); ++c)
               block[i * size_t(channels_) + c] = ring_[src + c];
@@ -153,6 +181,7 @@ class AudioPump : public plat::Thread {
   size_t write_ = 0;
   size_t count_ = 0;
   size_t dropped_ = 0;
+  uint64_t lastSpliceMs_ = 0;
   float peak_ = 0.0f;
   bool stop_ = false;
   bool running_ = false;
