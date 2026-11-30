@@ -28,7 +28,7 @@ class CoreAudioSink : public AudioSink {
   ~CoreAudioSink() override { close(); }
 
   bool open(uint32_t rate, uint8_t channels, std::string& error,
-            const std::string& device) override {
+            const std::string& device, uint32_t bufferFrames) override {
     (void)device;  // AudioQueue always follows the system output device
     close();
     if (rate == 0) rate = 48000;
@@ -57,7 +57,8 @@ class CoreAudioSink : public AudioSink {
     buffers_.resize(kBufferCount);
     free_.assign(kBufferCount, true);
     for (int i = 0; i < kBufferCount; ++i) {
-      bufferBytes_ = UInt32(kFramesPerBuffer * size_t(2) * size_t(channels_));
+      const size_t framesPerBuffer = bufferFrames ? size_t(bufferFrames) : size_t(kFramesPerBuffer);
+      bufferBytes_ = UInt32(framesPerBuffer * size_t(2) * size_t(channels_));
       status = AudioQueueAllocateBuffer(queue_, bufferBytes_, &buffers_[size_t(i)]);
       if (status != noErr) {
         error = "AudioQueueAllocateBuffer failed (" + std::to_string(int(status)) + ")";

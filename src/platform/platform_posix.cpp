@@ -264,7 +264,8 @@ namespace plat {
 namespace {
 class NullAudioSink : public AudioSink {
  public:
-  bool open(uint32_t, uint8_t, std::string&, const std::string& = std::string()) override {
+  bool open(uint32_t, uint8_t, std::string&, const std::string& = std::string(),
+            uint32_t = 0) override {
     return true;
   }
   void write(const int16_t*, size_t) override {}

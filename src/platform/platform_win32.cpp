@@ -280,7 +280,7 @@ class WasapiSink : public AudioSink {
   ~WasapiSink() override { close(); }
 
   bool open(uint32_t rate, uint8_t channels, std::string& error,
-            const std::string& deviceId) override {
+            const std::string& deviceId, uint32_t bufferFrames) override {
     close();
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return false;
     comInitialized_ = true;
@@ -331,7 +331,11 @@ class WasapiSink : public AudioSink {
     } else if (mixFormat_->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) {
       float_ = true;
     }
-    HRESULT init = client_->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 2000000, 0, mixFormat_,
+    // bufferFrames is expressed at the sink rate; 100-ns units for WASAPI.
+    const REFERENCE_TIME bufferDuration =
+        bufferFrames ? REFERENCE_TIME(double(bufferFrames) * 10000000.0 / double(rate ? rate : 48000))
+                     : REFERENCE_TIME(2000000);
+    HRESULT init = client_->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, bufferDuration, 0, mixFormat_,
                                        nullptr);
     if (FAILED(init)) {
       error = "cannot initialise audio client";

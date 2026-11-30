@@ -118,9 +118,11 @@ class AudioSink {
  public:
   virtual ~AudioSink() {}
   // `device` empty means "system default"; otherwise one of the ids returned by
-  // listAudioDevices().
+  // listAudioDevices(). `bufferFrames` is the requested output buffer in frames
+  // (0 keeps the platform default); it trades latency against robustness.
   virtual bool open(uint32_t rate, uint8_t channels, std::string& error,
-                    const std::string& device = std::string()) = 0;
+                    const std::string& device = std::string(),
+                    uint32_t bufferFrames = 0) = 0;
   virtual void write(const int16_t* interleaved, size_t frames) = 0;
   virtual void close() = 0;
   virtual float peakDb() = 0;  // peak since previous call, dBFS

@@ -190,7 +190,8 @@ docs/         protocol specification, design notes, screenshots
   (notably the IMA ADPCM block layout).
 * The stream is **not encrypted**: anyone on the network path can see the screen,
   the audio and the input. Authentication protects access, not confidentiality.
-* **Audio output** is selectable in the settings panel. On Linux the list holds
+* **Audio output** is selectable in the settings panel, together with the output
+  sample rate and the buffer size (latency). On Linux the list holds
   the ALSA PCMs, and PulseAudio/PipeWire is used automatically (through
   `libpulse-simple`, loaded at run time) when no ALSA device can be opened — the
   usual situation in WSL or in a container. `PULSE_SERVER` is honoured.

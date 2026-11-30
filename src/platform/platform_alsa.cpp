@@ -31,7 +31,8 @@ class AlsaPcm {
  public:
   ~AlsaPcm() { close(); }
 
-  bool open(const std::string& name, uint32_t rate, uint8_t channels, std::string& error) {
+  bool open(const std::string& name, uint32_t rate, uint8_t channels, std::string& error,
+            uint32_t bufferFrames) {
     close();
     int rc = snd_pcm_open(&pcm_, name.c_str(), SND_PCM_STREAM_PLAYBACK, 0);
     if (rc < 0) {
@@ -47,10 +48,10 @@ class AlsaPcm {
     snd_pcm_hw_params_set_channels(pcm_, params, channels);
     unsigned int r = rate;
     snd_pcm_hw_params_set_rate_near(pcm_, params, &r, nullptr);
-    snd_pcm_uframes_t period = 1024;
-    snd_pcm_hw_params_set_period_size_near(pcm_, params, &period, nullptr);
-    snd_pcm_uframes_t buffer = period * 4;
+    snd_pcm_uframes_t buffer = bufferFrames ? snd_pcm_uframes_t(bufferFrames) : 4096;
     snd_pcm_hw_params_set_buffer_size_near(pcm_, params, &buffer);
+    snd_pcm_uframes_t period = buffer / 4 ? buffer / 4 : 256;
+    snd_pcm_hw_params_set_period_size_near(pcm_, params, &period, nullptr);
     rc = snd_pcm_hw_params(pcm_, params);
     if (rc < 0) {
       error = snd_strerror(rc);
@@ -101,11 +102,11 @@ class LinuxSink : public AudioSink {
   ~LinuxSink() override { close(); }
 
   bool open(uint32_t rate, uint8_t channels, std::string& error,
-            const std::string& device) override {
+            const std::string& device, uint32_t bufferFrames) override {
     close();
     std::vector<std::string> candidates;
     if (device == "pulse") {
-      if (openPulse(rate, channels, error, device)) return true;
+      if (openPulse(rate, channels, error, device, bufferFrames)) return true;
       candidates.push_back("default");
     } else {
       if (!device.empty()) candidates.push_back(device);
@@ -118,7 +119,7 @@ class LinuxSink : public AudioSink {
     snd_lib_error_set_handler(&quietAlsaError);
     for (const std::string& name : candidates) {
       std::string why;
-      if (alsa_.open(name, rate, channels, why)) {
+      if (alsa_.open(name, rate, channels, why, bufferFrames)) {
         snd_lib_error_set_handler(nullptr);
         error.clear();
         used_ = name;
@@ -129,7 +130,7 @@ class LinuxSink : public AudioSink {
       if (firstError.empty()) firstError = name + ": " + why;
     }
     snd_lib_error_set_handler(nullptr);
-    if (openPulse(rate, channels, error, device)) return true;
+    if (openPulse(rate, channels, error, device, bufferFrames)) return true;
     error = firstError.empty() ? error : firstError + "; " + error;
     return false;
   }
@@ -157,7 +158,7 @@ class LinuxSink : public AudioSink {
 
  private:
   bool openPulse(uint32_t rate, uint8_t channels, std::string& error,
-                 const std::string& device) {
+                 const std::string& device, uint32_t bufferFrames) {
     if (!pulseAvailable()) {
       error = "PulseAudio is not available";
       return false;
@@ -167,7 +168,7 @@ class LinuxSink : public AudioSink {
       error = "cannot create the PulseAudio sink";
       return false;
     }
-    if (!pulse_->open(rate, channels, error, device == "pulse" ? "pulse" : "")) {
+    if (!pulse_->open(rate, channels, error, device == "pulse" ? "pulse" : "", bufferFrames)) {
       pulse_.reset();
       return false;
     }

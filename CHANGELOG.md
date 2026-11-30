@@ -24,7 +24,10 @@
   44 100, 48 000 and 96 000 Hz, stored in `audioDeviceRate` (the key the original
   uses). When it differs from the stream rate the audio is resampled
   (`core/resampler.h`, linear, drift-free fractional position). The original
-  also stores `audioDeviceBufferSize`; the buffer size it not exposed yet.
+  also stores `audioDeviceBufferSize`; that one is exposed too, as
+  "Buffer (latency)" (device default, 256, 512, 1024, 2048 or 4096 frames, with
+  the resulting latency in ms) and applied to ALSA, PulseAudio, WASAPI and
+  CoreAudio.
 
 ### Lossless audio (format 2) decoded
 * The device streams **mono FLAC subframes** behind a 12-byte packet header; the

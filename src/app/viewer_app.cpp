@@ -297,7 +297,7 @@ void ViewerApp::updateAudioSink() {
   lastSinkAttemptMs_ = now;
   std::string error;
   sinkOpen_ = sink_->open(uint32_t(sinkRate()), audioFormat_.channels ? audioFormat_.channels : 1,
-                          error, settings_.audioDevice);
+                          error, settings_.audioDevice, uint32_t(settings_.audioBufferFrames));
   if (!sinkOpen_) {
     audioError_ = error.empty() ? "audio output unavailable" : error;
     std::fprintf(stderr, "audio: cannot open '%s': %s\n",
@@ -305,10 +305,14 @@ void ViewerApp::updateAudioSink() {
                  audioError_.c_str());
   } else {
     audioError_.clear();
-    std::fprintf(stderr, "audio: playing through '%s' at %d Hz (stream %u Hz, %u channels)%s\n",
+    std::fprintf(stderr,
+                 "audio: playing through '%s' at %d Hz (stream %u Hz, %u channels, buffer %s)%s\n",
                  settings_.audioDevice.empty() ? "default" : settings_.audioDevice.c_str(),
                  sinkRate(), unsigned(audioFormat_.rate),
                  unsigned(audioFormat_.channels ? audioFormat_.channels : 1),
+                 settings_.audioBufferFrames > 0
+                     ? (std::to_string(settings_.audioBufferFrames) + " frames").c_str()
+                     : "default",
                  sinkRate() != int(audioFormat_.rate) ? " [resampled]" : "");
   }
 }
@@ -534,7 +538,7 @@ ViewerApp::Layout ViewerApp::layoutFor(int w, int h) const {
 
   int panelW = std::min(640, w - 80);
   int panelH = panel_ == Panel::DeviceInfo ? std::min(470, h - 160) : 300;
-  if (panel_ == Panel::Settings) panelH = std::min(470, h - 110);
+  if (panel_ == Panel::Settings) panelH = std::min(500, h - 90);
   l.panel = {(w - panelW) / 2, (h - panelH) / 2, panelW, panelH};
   l.panelClose = {l.panel.x + l.panel.w - 40, l.panel.y + 10, 30, 26};
 
@@ -878,12 +882,30 @@ void ViewerApp::drawPanel(Canvas& c, const Layout& l) {
       c.text(row.x + 150, row.y + 3, value, theme::kText, 1.5f);
       c.text(row.x + row.w - 16, row.y + 3, ">", theme::kTextFaint, 1.5f);
     }
-    c.text(p.x + 24, p.y + 358, "Volume (mouse wheel on the meter)", theme::kTextDim, 1.5f);
-    c.fillRoundRect(p.x + 24, p.y + 380, 300, 8, 4, theme::kFieldBg);
-    c.fillRoundRect(p.x + 24, p.y + 380, int(300 * volume_), 8, 4, theme::kAccent);
+    // Output buffer (the original stores it in audioDeviceBufferSize).
+    {
+      const Rect row{p.x + 24, p.y + 354, p.w - 48, 22};
+      const bool hovered = row.contains(mouseX_, mouseY_);
+      if (hovered) c.fillRoundRect(row.x, row.y, row.w, row.h, 5, theme::kButtonHover);
+      c.text(row.x + 8, row.y + 3, "Buffer (latency)", theme::kTextDim, 1.5f);
+      std::string value = settings_.audioBufferFrames > 0
+                              ? std::to_string(settings_.audioBufferFrames) + " frames"
+                              : "device default";
+      if (settings_.audioBufferFrames > 0 && sinkRate() > 0) {
+        char ms[32];
+        std::snprintf(ms, sizeof(ms), "  (%.1f ms)",
+                      double(settings_.audioBufferFrames) * 1000.0 / double(sinkRate()));
+        value += ms;
+      }
+      c.text(row.x + 150, row.y + 3, value, theme::kText, 1.5f);
+      c.text(row.x + row.w - 16, row.y + 3, ">", theme::kTextFaint, 1.5f);
+    }
+    c.text(p.x + 24, p.y + 386, "Volume (mouse wheel on the meter)", theme::kTextDim, 1.5f);
+    c.fillRoundRect(p.x + 24, p.y + 408, 300, 8, 4, theme::kFieldBg);
+    c.fillRoundRect(p.x + 24, p.y + 408, int(300 * volume_), 8, 4, theme::kAccent);
     char volText[16];
     std::snprintf(volText, sizeof(volText), "%d%%", int(volume_ * 100.0 + 0.5));
-    c.text(p.x + 334, p.y + 374, volText, theme::kTextFaint, 1.4f);
+    c.text(p.x + 334, p.y + 402, volText, theme::kTextFaint, 1.4f);
   } else if (panel_ == Panel::DeviceInfo) {
     row("Device", haveDescription_ ? desc_.name : "unknown", theme::kText);
     if (haveDescription_) {
@@ -1079,7 +1101,21 @@ void ViewerApp::handleEvent(const plat::Event& e) {
             lastSinkAttemptMs_ = 0;
             resampler_.reset();
             if (audio_) updateAudioSink();
-          } else if (e.y >= l.panel.y + 366 && e.y < l.panel.y + 400) {
+          } else if (e.y >= l.panel.y + 354 && e.y < l.panel.y + 378) {
+            static const int kBuffers[] = {0, 256, 512, 1024, 2048, 4096};
+            int index = 0;
+            for (int i = 0; i < 6; ++i)
+              if (kBuffers[i] == settings_.audioBufferFrames) index = i;
+            settings_.audioBufferFrames = kBuffers[(index + 1) % 6];
+            saveSettings();
+            if (sink_) {
+              sink_->close();
+              sink_.reset();
+            }
+            sinkOpen_ = false;
+            lastSinkAttemptMs_ = 0;
+            if (audio_) updateAudioSink();
+          } else if (e.y >= l.panel.y + 394 && e.y < l.panel.y + 428) {
             // Clicking the volume bar sets the level directly.
             const int rel = std::max(0, std::min(300, e.x - (l.panel.x + 24)));
             volume_ = double(rel) / 300.0;

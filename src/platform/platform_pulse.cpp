@@ -25,7 +25,13 @@ namespace {
 // Minimal ABI-compatible view of the libpulse-simple types we use.
 extern "C" {
 struct pa_simple;
-struct pa_buffer_attr;
+struct pa_buffer_attr {
+  uint32_t maxlength;
+  uint32_t tlength;
+  uint32_t prebuf;
+  uint32_t minreq;
+  uint32_t fragsize;
+};
 
 typedef enum {
   PA_STREAM_NODIRECTION = 0,
@@ -104,7 +110,7 @@ class PulseSink : public AudioSink {
   ~PulseSink() override { close(); }
 
   bool open(uint32_t rate, uint8_t channels, std::string& error,
-            const std::string& device) override {
+            const std::string& device, uint32_t bufferFrames) override {
     close();
     PulseApi& api = pulseApi();
     if (!api.load()) {
@@ -117,8 +123,20 @@ class PulseSink : public AudioSink {
     spec.channels = channels ? channels : 2;
     const char* sink = (device == "pulse" || device.empty()) ? nullptr : device.c_str();
     int err = 0;
+    // The buffer attribute is in bytes; tlength is the target latency.
+    pa_buffer_attr attr{};
+    pa_buffer_attr* attrPtr = nullptr;
+    if (bufferFrames > 0) {
+      const uint32_t tlength = bufferFrames * spec.channels * 2u;
+      attr.maxlength = tlength * 4u;
+      attr.tlength = tlength;
+      attr.prebuf = uint32_t(-1);
+      attr.minreq = uint32_t(-1);
+      attr.fragsize = uint32_t(-1);
+      attrPtr = &attr;
+    }
     simple_ = api.simpleNew(nullptr, "kikgen-mpc-remote", PA_STREAM_PLAYBACK, sink,
-                            "remote screen", &spec, nullptr, nullptr, &err);
+                            "remote screen", &spec, nullptr, attrPtr, &err);
     if (!simple_) {
       error = api.strError ? api.strError(err) : "pulse open failed";
       return false;
