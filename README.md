@@ -4,7 +4,7 @@ A cross-platform viewer (Linux, Windows, macOS) for the **remote-screen service*
 of MPC / Force hardware: it shows the device's screen, plays its audio and can
 send mouse and keyboard events back to it.
 
-This is an independent, clean-room implementation in plain C++17. It contains no
+This is an independent, clean-room implementation in plain C++17 of [`InMusic mpc-remote-screen`](https://github.com/inmusic-software/mpc-remote-screen). It contains no
 code from the original application and uses **no UI framework**: the interface is
 drawn on an ARGB software canvas, with text rasterised from an embedded TrueType
 font. Networking, audio, video decoding and file formats use the operating system
