@@ -12,7 +12,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-VERSION="1.0.0"
+VERSION="1.2"
 PLATFORM_LINUX="linux-x86_64"
 PLATFORM_WIN="win64"
 DIST="$ROOT/dist"
@@ -67,7 +67,7 @@ say "assembling packages"
 copy_docs() {  # $1 = destination root
   mkdir -p "$1/docs/images"
   cat > "$1/README.md" <<'PKGREADME'
-# kikgen-mpc-remote 1.0.0 — clean-room native rebuild
+# kikgen-mpc-remote 1.2 — clean-room native rebuild
 
 Connects to the remote-screen service of an MPC over TCP (default port 7447,
 protocol v2), shows its screen, plays its audio and can send remote control.

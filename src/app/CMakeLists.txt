@@ -8,6 +8,7 @@ add_executable(kikgen-mpc-remote
 )
 target_link_libraries(kikgen-mpc-remote PRIVATE mpc_core)
 target_include_directories(kikgen-mpc-remote PRIVATE ${CMAKE_SOURCE_DIR}/third_party)
+target_compile_definitions(kikgen-mpc-remote PRIVATE MPC_APP_VERSION="${PROJECT_VERSION}")
 
 if(WIN32)
   set_target_properties(kikgen-mpc-remote PROPERTIES WIN32_EXECUTABLE TRUE)

@@ -19,6 +19,10 @@ constexpr int kStatusHeight = 26;
 
 std::string maskText(const std::string& s) { return std::string(s.size(), '*'); }
 
+std::string windowTitle() {
+  return std::string("MPC Remote Screen Viewer ") + MPC_APP_VERSION;
+}
+
 std::string formatRate(double kbps) {
   char buf[32];
   std::snprintf(buf, sizeof(buf), "%.1f kbit/s", kbps);
@@ -1069,7 +1073,8 @@ void ViewerApp::drawPanel(Canvas& c, const Layout& l) {
     y = p.y + 70;
     c.text(p.x + 24, y, "MPC Remote Screen Viewer", theme::kText, 2.2f);
     y += 40;
-    c.text(p.x + 24, y, "Version 1.0.0  (clean-room rebuild)", theme::kTextDim, 1.7f);
+    c.text(p.x + 24, y, std::string("Version ") + MPC_APP_VERSION + "  (clean-room rebuild)",
+           theme::kTextDim, 1.7f);
     y += 26;
     c.text(p.x + 24, y, "Independent reimplementation, native C++", theme::kTextDim, 1.7f);
     y += 26;
@@ -1617,7 +1622,7 @@ int ViewerApp::run(const AppOptions& options) {
     std::fprintf(stderr, "no window backend available\n");
     return 2;
   }
-  if (!window_->open(1180, 760, "MPC Remote Screen Viewer")) {
+  if (!window_->open(1180, 760, windowTitle())) {
     std::fprintf(stderr, "cannot open window\n");
     return 2;
   }

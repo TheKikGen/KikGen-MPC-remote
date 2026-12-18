@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.2
+
+### Application version
+* The window title and the About panel now show the current application
+  version, taken from the CMake project version (1.2).
 
 ### Audio: exact packets and no dropped lookahead
 * **PCM framing fixed.** Every `0x0F` payload begins with an 8-byte stream
