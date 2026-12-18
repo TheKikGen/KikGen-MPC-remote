@@ -247,8 +247,27 @@ TEST(audio_messages) {
   CHECK_EQ(int(af.channels), 2);
   CHECK_EQ(int(af.format), 0);
 
+  Writer atLimit;
+  atLimit.u32(384000);
+  atLimit.u8(8);
+  atLimit.u8(2);
+  CHECK(parseAudioFormat(ByteView(atLimit.data()), af));
+
+  Writer overLimit;
+  overLimit.u32(384001);
+  overLimit.u8(2);
+  overLimit.u8(0);
+  CHECK(!parseAudioFormat(ByteView(overLimit.data()), af));
+
+  Writer trailing;
+  trailing.u32(48000);
+  trailing.u8(2);
+  trailing.u8(0);
+  trailing.u8(0);
+  CHECK(!parseAudioFormat(ByteView(trailing.data()), af));
+
   Writer bad;
-  bad.u32(1000);  // below the accepted 8000..400000 range
+  bad.u32(1000);  // below the accepted 8000..384000 range
   bad.u8(2);
   bad.u8(0);
   CHECK(!parseAudioFormat(ByteView(bad.data()), af));

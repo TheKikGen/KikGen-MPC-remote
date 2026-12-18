@@ -285,6 +285,9 @@ void Server::Impl::serve(int fd) {
         Writer a;
         const int sampleRate = 48000;
         const int samples = sampleRate / 50;  // 20 ms
+        // u64 stream position and u16 frame count, as in the 1.5.0 player.
+        a.u64(uint64_t(audioPhase));
+        a.u16(uint16_t(samples));
         for (int i = 0; i < samples; ++i) {
           double t = double(audioPhase + i) / sampleRate;
           int16_t v = int16_t(std::sin(2.0 * 3.14159265358979 * 440.0 * t) * 8000);

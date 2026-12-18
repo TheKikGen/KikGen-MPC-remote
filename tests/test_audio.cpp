@@ -1,61 +1,119 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <vector>
 
 #include "audio_flac_fixture.h"
 #include "core/audio_codec.h"
+#include "core/bytes.h"
 #include "test_util.h"
 
 using namespace mpc;
 
-TEST(pcm16_passthrough) {
+namespace {
+
+// Every 0x0F payload starts with an 8-byte stream position and a u16 frame
+// count, then the codec payload. This is the framing of viewer 1.5.0.
+std::vector<uint8_t> audioPacket(uint64_t timestamp, uint16_t frames,
+                                 const std::vector<uint8_t>& body) {
+  Writer w;
+  w.u64(timestamp);
+  w.u16(frames);
+  w.bytes(ByteView(body));
+  return w.data();
+}
+
+AudioFormat format(uint32_t rate, uint8_t channels, uint8_t codec) {
   AudioFormat f;
-  f.rate = 48000;
-  f.channels = 2;
-  f.format = 0;
+  f.rate = rate;
+  f.channels = channels;
+  f.format = codec;
+  f.valid = true;
+  return f;
+}
+
+}  // namespace
+
+TEST(pcm16_passthrough) {
+  AudioFormat f = format(48000, 2, 0);
   AudioDecoder dec;
   dec.setFormat(f);
 
-  int16_t samples[6] = {100, -100, 2000, -2000, 32767, -32768};
-  std::vector<uint8_t> wire = {0x12, 0x34};  // packet counter
-  for (int i = 0; i < 6; ++i) {
-    wire.push_back(uint8_t(uint16_t(samples[i]) & 0xff));
-    wire.push_back(uint8_t(uint16_t(samples[i]) >> 8));
-  }
+  const int16_t samples[6] = {100, -100, 2000, -2000, 32767, -32768};
+  Writer body;
+  for (int16_t sample : samples) body.u16(uint16_t(sample));
+  const std::vector<uint8_t> wire = audioPacket(0x0102030405060708ULL, 3, body.data());
+
   std::vector<int16_t> out;
   CHECK(dec.decode(ByteView(wire), out));
   CHECK_EQ(out.size(), size_t(6));
   for (int i = 0; i < 6; ++i) CHECK_EQ(int(out[size_t(i)]), int(samples[i]));
 
-  // Odd byte count is rejected.
-  wire.pop_back();
+  // A byte count that does not match the declared frame count is rejected.
+  std::vector<uint8_t> odd = wire;
+  odd.pop_back();
+  CHECK(!dec.decode(ByteView(odd), out));
+
+  // The old "2-byte counter" layout is not a valid packet.
+  Writer legacy;
+  legacy.u16(0x6b80);
+  for (int16_t sample : samples) legacy.u16(uint16_t(sample));
+  CHECK(!dec.decode(ByteView(legacy.data()), out));
+}
+
+TEST(pcm16_uses_the_declared_frame_count) {
+  AudioFormat f = format(44100, 2, 0);
+  AudioDecoder dec;
+  dec.setFormat(f);
+
+  // A packet whose header says 2 frames but which carries 3 must be rejected.
+  Writer body;
+  for (int i = 0; i < 6; ++i) body.u16(uint16_t(1000 + i));
+  std::vector<uint8_t> wire = audioPacket(1234, 2, body.data());
+  std::vector<int16_t> out;
   CHECK(!dec.decode(ByteView(wire), out));
 }
 
-TEST(pcm16_skips_the_packet_counter) {
-  // The device prefixes each PCM payload with a 2-byte counter.
-  AudioFormat f;
-  f.rate = 44100;
-  f.channels = 2;
-  f.format = 0;
+TEST(pcm16_44100_device_packet) {
+  // The Force/MPC packet seen in the field: 44100 Hz stereo, 384 frames in a
+  // 1546-byte payload. The old 2-byte-counter decoder produced 772 samples;
+  // the correct count is 768.
+  AudioFormat f = format(44100, 2, 0);
   AudioDecoder dec;
   dec.setFormat(f);
-  std::vector<uint8_t> wire = {0x6b, 0x80};
-  const int16_t samples[] = {1000, 1000, -2000, -2000};
-  for (int16_t v : samples) {
-    wire.push_back(uint8_t(v & 0xFF));
-    wire.push_back(uint8_t((uint16_t(v) >> 8) & 0xFF));
-  }
+  Writer body;
+  for (int i = 0; i < 384 * 2; ++i) body.u16(uint16_t((i * 37) % 60000));
+  const std::vector<uint8_t> wire = audioPacket(22680192, 384, body.data());
+  CHECK_EQ(wire.size(), size_t(10 + 384 * 2 * 2));
   std::vector<int16_t> out;
   CHECK(dec.decode(ByteView(wire), out));
-  CHECK_EQ(int(out.size()), 4);
-  for (int i = 0; i < 4; ++i) CHECK_EQ(int(out[size_t(i)]), int(samples[i]));
+  CHECK_EQ(out.size(), size_t(768));
+}
+
+TEST(ima_adpcm_exact_layout) {
+  AudioFormat f = format(48000, 2, 1);
+  AudioDecoder dec;
+  dec.setFormat(f);
+
+  // Two channels, three frames. The header carries the first (predictor)
+  // frame. Nibbles are interleaved by frame: frame 1 channel 0, frame 1
+  // channel 1, frame 2 channel 0, frame 2 channel 1.
+  std::vector<uint8_t> body = {
+      0xe8, 0x03, 0x00, 0x00,  // channel 0: predictor 1000, index 0
+      0x18, 0xfc, 0x00, 0x00,  // channel 1: predictor -1000, index 0
+      0x40,                    // nibbles: 0, 4
+      0x00,                    // nibbles: 0, 0
+  };
+  const std::vector<uint8_t> wire = audioPacket(7, 3, body);
+  std::vector<int16_t> out;
+  CHECK(dec.decode(ByteView(wire), out));
+  const int expected[6] = {1000, -1000, 1000, -993, 1000, -992};
+  CHECK_EQ(out.size(), size_t(6));
+  for (int i = 0; i < 6; ++i) CHECK_EQ(int(out[size_t(i)]), expected[i]);
 }
 
 TEST(ima_adpcm_roundtrip) {
-  AudioFormat f;
-  f.rate = 48000;
-  f.channels = 2;
-  f.format = 1;
+  AudioFormat f = format(48000, 2, 1);
   AudioDecoder dec;
   dec.setFormat(f);
 
@@ -67,7 +125,8 @@ TEST(ima_adpcm_roundtrip) {
     pcm[size_t(i) * 2] = v;
     pcm[size_t(i) * 2 + 1] = int16_t(-v / 2);
   }
-  std::vector<uint8_t> wire = encodeImaAdpcm(pcm.data(), size_t(frames), 2);
+  const std::vector<uint8_t> body = encodeImaAdpcm(pcm.data(), size_t(frames), 2);
+  const std::vector<uint8_t> wire = audioPacket(1234, uint16_t(frames), body);
   std::vector<int16_t> out;
   CHECK(dec.decode(ByteView(wire), out));
   CHECK_EQ(out.size(), pcm.size());
@@ -83,45 +142,42 @@ TEST(ima_adpcm_roundtrip) {
   dec.setFormat(mono);
   std::vector<int16_t> monoPcm(256);
   for (int i = 0; i < 256; ++i) monoPcm[size_t(i)] = int16_t(i * 100);
-  wire = encodeImaAdpcm(monoPcm.data(), monoPcm.size(), 1);
-  CHECK(dec.decode(ByteView(wire), out));
+  const std::vector<uint8_t> monoBody = encodeImaAdpcm(monoPcm.data(), monoPcm.size(), 1);
+  const std::vector<uint8_t> monoWire = audioPacket(0, 256, monoBody);
+  CHECK(dec.decode(ByteView(monoWire), out));
   CHECK_EQ(out.size(), monoPcm.size());
 }
 
-TEST(lossless_flac_is_decoded) {
-  // Real payloads from a Force: 12-byte packet header + one mono FLAC subframe.
-  AudioFormat f;
-  f.rate = 44100;
-  f.channels = 2;
-  f.format = 2;
+TEST(lossless_is_decoded_bit_exactly) {
+  // Real payloads from a Force: 10-byte packet header followed by one
+  // predictive/Rice subframe per channel.
+  AudioFormat f = format(44100, 2, 2);
   AudioDecoder dec;
   dec.setFormat(f);
   std::vector<int16_t> out;
   struct Packet {
     const uint8_t* data;
     size_t size;
-  } packets[] = {{mpc_test::kFlacPayload0, mpc_test::kFlacPayload0Size},
-                 {mpc_test::kFlacPayload1, mpc_test::kFlacPayload1Size},
-                 {mpc_test::kFlacPayload2, mpc_test::kFlacPayload2Size},
-                 {mpc_test::kFlacPayload3, mpc_test::kFlacPayload3Size}};
-  const size_t expectedFrames[] = {256, 256, 384, 384};
-  for (int i = 0; i < 4; ++i) {
-    CHECK(dec.decode(ByteView(packets[i].data, packets[i].size), out));
-    // Mono is duplicated to the announced channel count.
-    CHECK_EQ(out.size(), expectedFrames[i] * 2);
+    int frames;
+    int first[4];
+  } packets[] = {
+      {mpc_test::kFlacPayload0, mpc_test::kFlacPayload0Size, 256, {13745, 13748, 13727, 13730}},
+      {mpc_test::kFlacPayload1, mpc_test::kFlacPayload1Size, 256, {-23684, -23690, -23098, -23105}},
+      {mpc_test::kFlacPayload2, mpc_test::kFlacPayload2Size, 384, {5104, 5115, 5184, 5190}},
+      {mpc_test::kFlacPayload3, mpc_test::kFlacPayload3Size, 384, {4858, 4855, 4885, 4887}},
+  };
+  for (const Packet& p : packets) {
+    CHECK(dec.decode(ByteView(p.data, p.size), out));
+    CHECK_EQ(out.size(), size_t(p.frames) * 2);
+    for (int i = 0; i < 4; ++i) CHECK_EQ(int(out[size_t(i)]), p.first[i]);
     int peak = 0;
     for (int16_t v : out) peak = std::max(peak, std::abs(int(v)));
     CHECK(peak > 1000);  // real audio, not silence
-    // Both channels carry the same samples.
-    CHECK_EQ(int(out[0]), int(out[1]));
   }
 }
 
 TEST(lossless_rejects_truncated_packet) {
-  AudioFormat f;
-  f.rate = 48000;
-  f.channels = 2;
-  f.format = 2;
+  AudioFormat f = format(48000, 2, 2);
   AudioDecoder dec;
   dec.setFormat(f);
   std::vector<int16_t> out;

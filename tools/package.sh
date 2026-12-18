@@ -291,6 +291,10 @@ EOF
 (cd "$DIST" && sha256sum *.tar.gz *.zip > SHA256SUMS 2>/dev/null || true)
 rm -f "$DIST/.ctest.log"
 
+# The distribution build trees are reproducible; keep dist/ as the only
+# distribution directory in the working tree.
+rm -rf "$LINUX_BUILD" "$WIN_BUILD" "$ROOT/build-dist-macos"
+
 say "done"
 du -sh "$DIST"
 find "$DIST" -maxdepth 2 -type f | sort | sed "s|$ROOT/||"

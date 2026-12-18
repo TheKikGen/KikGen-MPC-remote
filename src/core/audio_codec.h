@@ -1,4 +1,13 @@
-// Wire audio decoding: PCM 16-bit and IMA ADPCM (4-bit), plus level metering.
+// Wire audio decoding, matching the protocol of the original 1.5.0 player.
+//
+// One 0x0F payload is:
+//   u64  timestamp (stream frame position)
+//   u16  frame count (1..8192)
+//   ...  codec payload for that many frames
+//
+// Codec 0 is interleaved signed 16-bit PCM. Codec 1 is IMA ADPCM with a
+// four-byte (predictor, step index, reserved) header per channel followed by
+// channel-interleaved nibbles. Codec 2 is the player's lossless subframe format.
 #pragma once
 
 #include <cstdint>
@@ -14,24 +23,18 @@ class AudioDecoder {
   void setFormat(const AudioFormat& format);
   AudioFormat format() const { return format_; }
 
-  // Decodes one audio payload into interleaved int16 samples at format().rate:
-  // PCM 16-bit, IMA ADPCM and the FLAC-based "Lossless" format (see
-  // docs/PROTOCOL.md for the packet layout).
+  // Decodes one complete 0x0F payload into interleaved int16 samples at
+  // format().rate.
   bool decode(ByteView payload, std::vector<int16_t>& out);
 
  private:
-  bool decodeFlac(ByteView payload, std::vector<int16_t>& out);
-
   AudioFormat format_;
-  std::vector<int> imaIndex_;
-  std::vector<int> imaPrev_;
-  uint32_t flacFrame_ = 0;
 };
 
 // Peak level over an interleaved buffer, in dBFS (-100 for silence).
 float peakDb(const int16_t* samples, size_t count);
 
-// Test/utility helper: encode PCM16 into the assumed IMA ADPCM block layout.
+// Test/utility helper: encode PCM16 into the player's IMA ADPCM layout.
 std::vector<uint8_t> encodeImaAdpcm(const int16_t* interleaved, size_t frames, int channels);
 
 }  // namespace mpc

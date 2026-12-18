@@ -91,14 +91,18 @@ device:
 network thread ──push──▶ ring buffer ──▶ pump thread ──resample──▶ AudioSink
 ```
 
-The pump thread feeds the sink in small steps and never inserts silence. A slow
-clock difference is corrected by dropping or repeating a single frame when the
-ring drifts beyond a quarter of its target (a 20 us splice, at most four times a
-second), the same idea as the timebase correction of a transport source. It
-does not convert either: each backend converts by itself (the WASAPI engine through
-`AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`, PulseAudio/PipeWire on its side, the ALSA
-plug layer), so the samples that leave the decoder reach the hardware
-untouched. The sink never blocks the socket path.
+The pump keeps the lookahead frames across calls. `Resampler::process()` needs
+three frames beyond the consumed block to interpolate the last sample; the pump
+retains the frames returned by `consumedFrames()` and prepends them to the next
+block. Dropping that overlap sounds like a click every 512 frames.
+
+When the sink accepts the stream rate (Windows through
+`AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`, PulseAudio/PipeWire, or the ALSA plug
+layer), the ratio is exactly 1 and the decoded samples pass untouched. If the
+device insists on another rate, the sink is reopened at that rate and the pump
+is the single resampling stage. A slow clock difference trims the ratio by
+±200 ppm outside a 10 % fill band, so the ring cannot drift over minutes. The
+sink never blocks the socket path.
 
 ## Platform backends
 
@@ -117,16 +121,16 @@ file.
 ## Threading model
 
 ```
-UI thread                        client thread
----------                        -------------
-poll window events               socket + handshake
-  |                                |
-  |  mutex(pending state)          |  callbacks (onState/onUpdate/onAudio/...)
-  v                                v
-ViewerApp state  <------------->  ViewerApp (recursive mutex)
-  |                                |
-  +-- render canvas                +-- FrameBuffer::apply (own mutex)
-  +-- present to window            +-- AudioDecoder -> AudioSink
+UI thread                        client thread                 audio thread
+---------                        -------------                 ------------
+poll window events               socket + handshake            AudioPump -> AudioSink
+  |                                |                             ^
+  |  mutex(pending state)          |  callbacks (onAudio/...)     |
+  v                                v                             |
+ViewerApp state  <------------->  ViewerApp (recursive mutex)      |
+  |                                |                             |
+  +-- render canvas                +-- FrameBuffer::apply         |
+  +-- present to window            +-- AudioDecoder -> ring ------+
                                    +-- MovRecorder (recording)
 ```
 
@@ -136,8 +140,8 @@ ViewerApp state  <------------->  ViewerApp (recursive mutex)
   pass can lock without ordering tricks.
 * `FrameBuffer` keeps its own mutex so the renderer can copy a frame while the
   next update is being parsed (short critical section, full-frame copy).
-* Audio is written from the client thread. ALSA blocking writes are acceptable at
-  these buffer sizes; WASAPI waits for free space with a 2 ms poll.
+* Audio is decoded on the client thread, but only pushed into the pump's ring.
+  The pump thread owns the sink; blocking device writes pace it.
 
 ## Data flow
 
@@ -146,8 +150,10 @@ ViewerApp state  <------------->  ViewerApp (recursive mutex)
 3. Description resizes the `FrameBuffer` and records the device in "Recent hosts".
 4. Each `0x05` update: JPEG tiles decoded and blitted → `onUpdate` → ack `0x06`.
    If recording, the composed frame is JPEG-encoded into the MOV muxer.
-5. `0x0E/0x0F`: audio format then payloads → decode → volume → sink → meter and
-   (when recording) PCM chunks into the MOV audio track.
+5. `0x0E/0x0F`: audio format then payloads → exact decode of the timestamp,
+   frame count and PCM/ADPCM/lossless data → volume → pump ring → resampled
+   device-rate playback → meter and (when recording) PCM chunks into the MOV
+   track.
 6. Render pass: fit or 1:1 with pan, toolbar, status bar, panels; `present()`.
 
 ## Verification strategy
@@ -163,6 +169,9 @@ ViewerApp state  <------------->  ViewerApp (recursive mutex)
   spec agree, not that the spec matches the device firmware.
 * **Media**: PNG dimensions checked from the file header, MOV validated by
   `ffprobe` (codecs, dimensions, duration), JPEG round-trip error bounded.
+* **Audio**: PCM, IMA ADPCM and lossless decoding are compared with the original
+  player's decoder and with real Force payloads; the streaming resampler is
+  tested across block boundaries so the interpolation overlap is retained.
 * **End-to-end**: `tools/e2e.sh` runs the mock server and the headless viewer and
   asserts a 320-px PNG plus an `mjpeg`/`pcm_s16le` MOV.
 * **GUI**: rendered under Xvfb, driven with `xdotool` (clicks, typing, Home/End,
@@ -182,12 +191,9 @@ ViewerApp state  <------------->  ViewerApp (recursive mutex)
    compatible with the sizes observed.
 3. **PBKDF2 vs raw iterated HMAC** — 10 000 iterations and the label are observed;
    the exact PRF construction is inferred.
-4. **IMA ADPCM block layout** — invented, self-consistent, not validated against a
-   device.
-5. **"Lossless" audio** — announced by devices, framing unknown; not decoded.
-6. **`0x08` semantics** — the two bytes are read as fps cap and quality level;
+4. **`0x08` semantics** — the two bytes are read as fps cap and quality level;
    confirmed only by the UI wording around them.
-7. **Windows runtime** — cross-compiled and link-checked, never executed here.
+5. **Windows runtime** — cross-compiled and link-checked, never executed here.
 
 ## Roadmap
 

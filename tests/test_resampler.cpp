@@ -1,6 +1,7 @@
 #include <cmath>
 #include <vector>
 
+#include "core/audio_pump.h"
 #include "core/resampler.h"
 #include "test_util.h"
 
@@ -56,6 +57,61 @@ TEST(upsampling_keeps_frequency_and_level) {
   const double seconds = double(n) / dstRate;
   const double measured = double(crossings) / 2.0 / seconds;
   CHECK(measured > 990.0 && measured < 1010.0);
+}
+
+namespace {
+
+class CaptureSink : public plat::AudioSink {
+ public:
+  bool open(uint32_t, uint8_t, std::string&,
+            const std::string& = std::string(), uint32_t = 0) override {
+    return true;
+  }
+  void write(const int16_t* interleaved, size_t frames) override {
+    plat::LockGuard lock(mu_);
+    data_.insert(data_.end(), interleaved, interleaved + frames * 2);
+  }
+  void close() override {}
+  float peakDb() override { return -100.0f; }
+
+  size_t samples() {
+    plat::LockGuard lock(mu_);
+    return data_.size();
+  }
+  std::vector<int16_t> snapshot() {
+    plat::LockGuard lock(mu_);
+    return data_;
+  }
+
+ private:
+  plat::Mutex mu_;
+  std::vector<int16_t> data_;
+};
+
+}  // namespace
+
+TEST(pump_keeps_the_stream_continuous_across_blocks) {
+  // The resampler needs a few frames of lookahead. The pump must carry them
+  // into the next block; dropping them produces a click every 512 frames.
+  CaptureSink sink;
+  const size_t frames = 30000;
+  std::vector<int16_t> input(frames * 2);
+  for (size_t i = 0; i < frames; ++i) {
+    input[i * 2] = int16_t(int((i * 37) % 60000) - 30000);
+    input[i * 2 + 1] = int16_t(int((i * 83) % 60000) - 30000);
+  }
+  AudioPump pump(&sink, 44100, 44100, 2, 48000);
+  pump.setTargetFill(0);
+  pump.startPump();
+  pump.push(input.data(), frames);
+  for (int i = 0; i < 5000 && sink.samples() < 40000; ++i) plat::sleepMs(1);
+  pump.stop();
+
+  const std::vector<int16_t> got = sink.snapshot();
+  CHECK(got.size() >= 40000);
+  for (size_t i = 0; i < 40000 && i < got.size(); ++i) {
+    CHECK_EQ(int(got[i]), int(input[i]));
+  }
 }
 
 TEST_MAIN()

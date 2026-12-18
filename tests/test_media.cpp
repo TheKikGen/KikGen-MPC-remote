@@ -278,6 +278,7 @@ TEST(png_file_is_valid) {
                (uint32_t(head[22]) << 8) | head[23];
   CHECK_EQ(w, 40u);
   CHECK_EQ(h, 30u);
+  std::remove("/tmp/mpc_frame_test.png");
 }
 
 TEST(scaling_modes) {
@@ -325,6 +326,7 @@ TEST(mov_recorder_writes_expected_atoms) {
   CHECK(all.find("sowt") != std::string::npos);
   CHECK(all.find("stco") == std::string::npos);
   CHECK(all.find("co64") != std::string::npos);
+  std::remove("/tmp/mpc_test.mov");
 }
 
 TEST(mov_recorder_requires_frames) {
@@ -332,6 +334,7 @@ TEST(mov_recorder_requires_frames) {
   std::string err;
   CHECK(rec.open("/tmp/mpc_empty.mov", 16, 16, 30, err));
   CHECK(!rec.close());  // no frames recorded
+  std::remove("/tmp/mpc_empty.mov");
 }
 
 TEST_MAIN()

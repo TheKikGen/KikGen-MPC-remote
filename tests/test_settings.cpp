@@ -50,6 +50,7 @@ TEST(settings_roundtrip) {
   CHECK(r.recentHosts[0].firmware == "3.4.1");
   CHECK(r.recentHosts[1].host == "[fe80::1]");
   CHECK_EQ(int(r.recentHosts[1].port), 1234);
+  std::remove("/tmp/mpc_settings_test.ini");
 }
 
 TEST(settings_defaults_and_unknown_file) {
@@ -70,6 +71,7 @@ TEST(settings_escapes_newlines) {
   CHECK(r.load("/tmp/mpc_escape_test.ini"));
   CHECK(r.host == "line1\nline2");
   CHECK(r.audioDevice == "a\\b\tc");
+  std::remove("/tmp/mpc_escape_test.ini");
 }
 
 TEST(recent_hosts_are_deduplicated_and_bounded) {

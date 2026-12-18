@@ -1,16 +1,12 @@
 #include "core/audio_codec.h"
 
-#include <cstring>
-
-#include "dr_flac.h"
-
 #include <cmath>
 #include <cstring>
 
 namespace mpc {
 namespace {
 
-const int kIndexTable[16] = {-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8};
+const int kIndexTable[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
 
 const int kStepTable[89] = {
     7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,   21,
@@ -32,7 +28,7 @@ int16_t imaStep(int nibble, int& predictor, int& index) {
   if (nibble & 4) diff += step;
   if (nibble & 8) diff = -diff;
   predictor = clamp16(predictor + diff);
-  index += kIndexTable[nibble & 15];
+  index += kIndexTable[nibble & 7];
   if (index < 0) index = 0;
   if (index > 88) index = 88;
   return int16_t(predictor);
@@ -63,173 +59,183 @@ int imaEncodeSample(int16_t sample, int& predictor, int& index) {
     vpdiff += step >> 2;
   }
   predictor = clamp16(predictor + (sign ? -vpdiff : vpdiff));
-  index += kIndexTable[nibble];
+  index += kIndexTable[nibble & 7];
   if (index < 0) index = 0;
   if (index > 88) index = 88;
   return nibble | sign;
 }
 
+// Reads 21 bits of a lossless residual escape value, least significant bit
+// first. The player reads these bits in three 7-bit groups.
+bool readEscape(uint32_t& bits, const uint8_t* data, size_t totalBits, size_t& bitPos) {
+  uint32_t value = 0;
+  for (int i = 0; i < 21; ++i) {
+    if (bitPos >= totalBits) return false;
+    value |= uint32_t((data[bitPos >> 3] >> (bitPos & 7)) & 1) << i;
+    ++bitPos;
+  }
+  bits = value;
+  return true;
+}
+
+// Codec 2: independent per-channel subframes. The coding is FLAC-like but has
+// its own one-byte header and u16 payload length:
+//   bit 7      0x80 = raw int16 samples, no prediction
+//   bits 4..5  predictor order (0..3)
+//   bits 0..3  Rice parameter (0..15)
+// The Rice quotient is written as unary ones followed by a zero (the inverse
+// of the conventional Rice convention). A quotient of 24 is followed by a
+// 21-bit escape value instead of a terminator.
+bool decodeLossless(ByteView data, int channels, uint16_t frames, std::vector<int16_t>& out) {
+  if (channels < 1 || frames == 0) return false;
+  out.assign(size_t(frames) * size_t(channels), 0);
+  std::vector<int16_t> channel(static_cast<size_t>(frames));
+  size_t pos = 0;
+
+  for (int c = 0; c < channels; ++c) {
+    if (data.size - pos < 3) return false;
+    const uint8_t header = data[pos];
+    const uint16_t length = uint16_t(data[pos + 1]) | (uint16_t(data[pos + 2]) << 8);
+    pos += 3;
+    if (data.size - pos < length) return false;
+    const uint8_t* chunk = data.data + pos;
+    pos += length;
+
+    if ((header & 0x40) != 0) return false;
+    if ((header & 0x80) != 0) {
+      if (header != 0x80 || length != uint32_t(frames) * 2u) return false;
+      for (uint16_t i = 0; i < frames; ++i) {
+        channel[i] = int16_t(uint16_t(chunk[size_t(i) * 2]) |
+                             (uint16_t(chunk[size_t(i) * 2 + 1]) << 8));
+      }
+    } else {
+      const int order = (header >> 4) & 3;
+      const int rice = header & 0x0f;
+      if (frames <= order || length < order * 2) return false;
+      for (int i = 0; i < order; ++i) {
+        channel[size_t(i)] = int16_t(uint16_t(chunk[size_t(i) * 2]) |
+                                     (uint16_t(chunk[size_t(i) * 2 + 1]) << 8));
+      }
+
+      const uint8_t* bits = chunk + size_t(order) * 2;
+      const size_t bitBytes = size_t(length) - size_t(order) * 2;
+      const size_t totalBits = bitBytes * 8;
+      size_t bitPos = 0;
+      for (uint32_t i = uint32_t(order); i < frames; ++i) {
+        uint32_t quotient = 0;
+        for (;;) {
+          if (bitPos >= totalBits) return false;
+          const uint32_t bit = (bits[bitPos >> 3] >> (bitPos & 7)) & 1;
+          ++bitPos;
+          if (bit == 0) break;
+          ++quotient;
+          if (quotient == 24) break;
+        }
+
+        uint32_t coded = 0;
+        if (quotient == 24) {
+          if (!readEscape(coded, bits, totalBits, bitPos)) return false;
+        } else {
+          uint32_t remainder = 0;
+          for (int n = 0; n < rice; ++n) {
+            if (bitPos >= totalBits) return false;
+            remainder |= uint32_t((bits[bitPos >> 3] >> (bitPos & 7)) & 1) << n;
+            ++bitPos;
+          }
+          coded = (quotient << rice) | remainder;
+        }
+
+        int predictor = 0;
+        if (order == 1) {
+          predictor = channel[i - 1];
+        } else if (order == 2) {
+          predictor = 2 * int(channel[i - 1]) - int(channel[i - 2]);
+        } else if (order == 3) {
+          predictor = 3 * (int(channel[i - 1]) - int(channel[i - 2])) + int(channel[i - 3]);
+        }
+        const int residual = int(coded >> 1) ^ -int(coded & 1);
+        const int value = predictor + residual;
+        if (value < -32768 || value > 32767) return false;
+        channel[i] = int16_t(value);
+      }
+      if (((bitPos + 7) >> 3) != bitBytes) return false;
+    }
+
+    for (uint16_t i = 0; i < frames; ++i) {
+      out[size_t(i) * size_t(channels) + size_t(c)] = channel[i];
+    }
+  }
+  return pos == data.size;
+}
+
 }  // namespace
 
-void AudioDecoder::reset() {
-  imaIndex_.clear();
-  imaPrev_.clear();
-}
+void AudioDecoder::reset() {}
 
 void AudioDecoder::setFormat(const AudioFormat& format) {
   format_ = format;
-  imaIndex_.assign(format.channels ? format.channels : 1, 0);
-  imaPrev_.assign(format.channels ? format.channels : 1, 0);
 }
 
 bool AudioDecoder::decode(ByteView payload, std::vector<int16_t>& out) {
   out.clear();
   const int channels = int(format_.channels);
-  if (channels < 1) return false;
+  if (channels < 1 || channels > 8) return false;
+
+  Reader r(payload);
+  r.u64();  // stream frame position, used by the player's clock recovery
+  const uint16_t frames = r.u16();
+  if (!r.ok() || frames < 1 || frames > 8192) return false;
+  const ByteView data = r.rest();
+
+  // The original validates the payload size before decoding anything.
   if (format_.format == 0) {
-    // PCM 16-bit little-endian, interleaved, behind a 2-byte counter.
-    if (payload.size <= 2) return false;
-    const uint8_t* p = payload.data + 2;
-    const size_t bytes = payload.size - 2;
-    if (bytes % 2) return false;
-    size_t count = bytes / 2;
+    if (data.size != size_t(frames) * size_t(channels) * 2) return false;
+  } else if (format_.format == 1) {
+    const size_t nibbles = size_t(frames - 1) * size_t(channels);
+    const size_t expected = size_t(channels) * 4 + (nibbles + 1) / 2;
+    if (data.size != expected) return false;
+  } else if (format_.format == 2) {
+    const size_t maxBytes = size_t(frames) * 2 * size_t(channels) + size_t(channels) * 3;
+    if (data.size < size_t(channels) * 3 || data.size > maxBytes) return false;
+  } else {
+    return false;
+  }
+
+  if (format_.format == 0) {  // PCM 16-bit little-endian, interleaved
+    const size_t count = size_t(frames) * size_t(channels);
     out.resize(count);
     for (size_t i = 0; i < count; ++i) {
-      out[i] = int16_t(p[2 * i] | (p[2 * i + 1] << 8));
+      out[i] = int16_t(data[2 * i] | (data[2 * i + 1] << 8));
     }
     return true;
   }
-  if (format_.format == 1) {  // IMA ADPCM, interleaved nibbles per channel block
-    const size_t headerBytes = size_t(channels) * 4;
-    if (payload.size <= headerBytes) return false;
-    const size_t nibbleBytes = payload.size - headerBytes;
-    if (nibbleBytes % size_t(channels) != 0) return false;
-    const size_t perChannelBytes = nibbleBytes / size_t(channels);
-    const size_t frames = perChannelBytes * 2;
-    out.assign(frames * size_t(channels), 0);
+
+  if (format_.format == 1) {  // IMA ADPCM: per-channel header, interleaved nibbles
+    std::vector<int> predictor(static_cast<size_t>(channels));
+    std::vector<int> index(static_cast<size_t>(channels));
+    out.assign(size_t(frames) * size_t(channels), 0);
     for (int c = 0; c < channels; ++c) {
-      const uint8_t* p = payload.data + size_t(c) * 4;
-      int predictor = int(int16_t(uint16_t(p[0] | (p[1] << 8))));
-      int index = p[2];
-      if (index > 88) index = 88;
-      const uint8_t* nib = payload.data + headerBytes + size_t(c) * perChannelBytes;
-      for (size_t i = 0; i < frames; ++i) {
-        uint8_t byte = nib[i / 2];
-        int n = (i & 1) ? (byte >> 4) : (byte & 15);
-        out[i * size_t(channels) + size_t(c)] = imaStep(n, predictor, index);
+      const uint8_t* p = data.data + size_t(c) * 4;
+      predictor[size_t(c)] = int(int16_t(uint16_t(p[0] | (p[1] << 8))));
+      index[size_t(c)] = p[2];
+      if (index[size_t(c)] > 88) return false;
+      out[size_t(c)] = int16_t(predictor[size_t(c)]);
+    }
+
+    const uint8_t* nibbles = data.data + size_t(channels) * 4;
+    size_t n = 0;
+    for (uint32_t frame = 1; frame < frames; ++frame) {
+      for (int c = 0; c < channels; ++c, ++n) {
+        const uint8_t byte = nibbles[n >> 1];
+        const int nibble = (n & 1) ? (byte >> 4) : (byte & 15);
+        out[size_t(frame) * size_t(channels) + size_t(c)] =
+            imaStep(nibble, predictor[size_t(c)], index[size_t(c)]);
       }
     }
     return true;
   }
-  if (format_.format == 2) {
-    // The client asks for PCM (see encodeClientState); a device that ignores
-    // the request and streams "lossless" would otherwise play garbage.
-    return decodeFlac(payload, out);
-  }
-  return false;
-}
 
-namespace {
-
-uint8_t flacCrc8(const uint8_t* data, size_t size) {
-  uint8_t crc = 0;
-  for (size_t i = 0; i < size; ++i) {
-    crc ^= data[i];
-    for (int b = 0; b < 8; ++b) crc = uint8_t((crc & 0x80) ? (crc << 1) ^ 0x07 : (crc << 1));
-  }
-  return crc;
-}
-
-uint16_t flacCrc16(const uint8_t* data, size_t size) {
-  uint16_t crc = 0;
-  for (size_t i = 0; i < size; ++i) {
-    crc ^= uint16_t(data[i]) << 8;
-    for (int b = 0; b < 8; ++b)
-      crc = uint16_t((crc & 0x8000) ? (crc << 1) ^ 0x8005 : (crc << 1));
-  }
-  return crc;
-}
-
-void appendUtf8Number(std::vector<uint8_t>& out, uint32_t value) {
-  if (value < 0x80) {
-    out.push_back(uint8_t(value));
-  } else if (value < 0x800) {
-    out.push_back(uint8_t(0xC0 | (value >> 6)));
-    out.push_back(uint8_t(0x80 | (value & 0x3F)));
-  } else if (value < 0x10000) {
-    out.push_back(uint8_t(0xE0 | (value >> 12)));
-    out.push_back(uint8_t(0x80 | ((value >> 6) & 0x3F)));
-    out.push_back(uint8_t(0x80 | (value & 0x3F)));
-  } else {
-    out.push_back(uint8_t(0xF0 | (value >> 18)));
-    out.push_back(uint8_t(0x80 | ((value >> 12) & 0x3F)));
-    out.push_back(uint8_t(0x80 | ((value >> 6) & 0x3F)));
-    out.push_back(uint8_t(0x80 | (value & 0x3F)));
-  }
-}
-
-}  // namespace
-
-bool AudioDecoder::decodeFlac(ByteView payload, std::vector<int16_t>& out) {
-  // Packet layout (see docs/PROTOCOL.md):
-  //   u32 sample counter, u32 flags, u16 frames, u16 unknown, FLAC subframe data
-  constexpr size_t kHeader = 12;
-  if (payload.size <= kHeader + 2) return false;
-  uint16_t frames = uint16_t(payload.data[8] | (payload.data[9] << 8));
-  if (frames == 0) return false;
-
-  // Rebuild a one-frame FLAC stream: marker, STREAMINFO, frame, so the decoder
-  // sees a self-contained unit and no frame numbering has to line up.
-  std::vector<uint8_t> stream;
-  stream.reserve(kHeader + payload.size + 64);
-  stream.insert(stream.end(), {'f', 'L', 'a', 'C'});
-  stream.push_back(0x80);  // last metadata block, STREAMINFO
-  stream.insert(stream.end(), {0x00, 0x00, 0x22});
-  const size_t blockSize = frames;
-  stream.push_back(uint8_t(blockSize >> 8));
-  stream.push_back(uint8_t(blockSize & 0xFF));
-  stream.push_back(uint8_t(blockSize >> 8));
-  stream.push_back(uint8_t(blockSize & 0xFF));
-  stream.insert(stream.end(), 6, 0x00);  // min/max frame size unknown
-  const uint64_t packed = (uint64_t(format_.rate ? format_.rate : 44100) << 44) |
-                          (uint64_t(0) << 41) |  // mono: the device sends one subframe
-                          (uint64_t(15) << 36);  // 16 bits per sample
-  for (int i = 7; i >= 0; --i) stream.push_back(uint8_t((packed >> (i * 8)) & 0xFF));
-  stream.insert(stream.end(), 16, 0x00);  // MD5 unknown
-
-  // Frame header: sync, fixed blocking, explicit 16-bit block size, 44.1 kHz,
-  // mono, 16-bit.
-  const size_t headerStart = stream.size();
-  stream.push_back(0xFF);
-  stream.push_back(0xF8);
-  stream.push_back(uint8_t((7 << 4) | 9));  // block size code 7, sample rate 44100
-  stream.push_back(uint8_t(4 << 1));        // mono, 16-bit
-  appendUtf8Number(stream, flacFrame_++);
-  stream.push_back(uint8_t((blockSize - 1) >> 8));
-  stream.push_back(uint8_t((blockSize - 1) & 0xFF));
-  stream.push_back(flacCrc8(stream.data() + headerStart, stream.size() - headerStart));
-
-  const size_t bodyStart = stream.size();
-  stream.insert(stream.end(), payload.data + kHeader, payload.data + payload.size);
-  const uint16_t crc = flacCrc16(stream.data() + headerStart, stream.size() - bodyStart +
-                                                                   (bodyStart - headerStart));
-  stream.push_back(uint8_t(crc >> 8));
-  stream.push_back(uint8_t(crc & 0xFF));
-
-  drflac* flac = drflac_open_memory(stream.data(), stream.size(), nullptr);
-  if (!flac) return false;
-  std::vector<int16_t> mono;
-  mono.resize(size_t(frames));
-  drflac_uint64 got = drflac_read_pcm_frames_s16(flac, frames, mono.data());
-  drflac_close(flac);
-  if (got == 0) return false;
-
-  // The device announces two channels but sends one subframe; duplicate it.
-  const int channels = format_.channels > 1 ? 2 : 1;
-  out.resize(size_t(got) * size_t(channels));
-  for (size_t i = 0; i < size_t(got); ++i)
-    for (int c = 0; c < channels; ++c) out[i * size_t(channels) + size_t(c)] = mono[i];
-  return true;
+  return decodeLossless(data, channels, frames, out);
 }
 
 float peakDb(const int16_t* samples, size_t count) {
@@ -247,8 +253,9 @@ std::vector<uint8_t> encodeImaAdpcm(const int16_t* interleaved, size_t frames, i
   std::vector<uint8_t> out;
   if (channels < 1 || frames == 0) return out;
   const size_t headerBytes = size_t(channels) * 4;
-  const size_t perChannelBytes = (frames + 1) / 2;
-  out.assign(headerBytes + size_t(channels) * perChannelBytes, 0);
+  const size_t nibbles = (frames - 1) * size_t(channels);
+  const size_t nibbleBytes = (nibbles + 1) / 2;
+  out.assign(headerBytes + nibbleBytes, 0);
 
   std::vector<int> predictor(size_t(channels), 0), index(size_t(channels), 0);
   for (int c = 0; c < channels; ++c) {
@@ -259,15 +266,17 @@ std::vector<uint8_t> encodeImaAdpcm(const int16_t* interleaved, size_t frames, i
     out[base + 2] = 0;
     out[base + 3] = 0;
   }
-  for (int c = 0; c < channels; ++c) {
-    uint8_t* block = out.data() + headerBytes + size_t(c) * perChannelBytes;
-    for (size_t i = 0; i < frames; ++i) {
-      int n = imaEncodeSample(interleaved[i * size_t(channels) + size_t(c)],
-                              predictor[size_t(c)], index[size_t(c)]);
-      if (i & 1)
-        block[i / 2] = uint8_t(block[i / 2] | (n << 4));
+
+  uint8_t* nibblesOut = out.data() + headerBytes;
+  size_t n = 0;
+  for (size_t frame = 1; frame < frames; ++frame) {
+    for (int c = 0; c < channels; ++c, ++n) {
+      const int nibble = imaEncodeSample(interleaved[frame * size_t(channels) + size_t(c)],
+                                         predictor[size_t(c)], index[size_t(c)]);
+      if (n & 1)
+        nibblesOut[n / 2] = uint8_t(nibblesOut[n / 2] | (nibble << 4));
       else
-        block[i / 2] = uint8_t(block[i / 2] | n);
+        nibblesOut[n / 2] = uint8_t(nibblesOut[n / 2] | nibble);
     }
   }
   return out;

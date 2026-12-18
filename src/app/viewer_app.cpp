@@ -66,7 +66,7 @@ ViewerApp::ViewerApp() : client_(*this) {
 ViewerApp::~ViewerApp() {
   client_.stop();
   recorder_.abort();
-  if (sink_) sink_->close();
+  closeAudioSinkLocked();
 }
 
 // ---------------------------------------------------------------------------
@@ -339,17 +339,21 @@ void ViewerApp::updateAudioSink() {
   lastSinkAttemptMs_ = now;
   std::string error;
   const uint8_t channels = audioFormat_.channels ? audioFormat_.channels : 1;
-  sinkOpen_ = sink_->open(uint32_t(sinkRate()), channels, error, settings_.audioDevice,
+  uint32_t feedRate = uint32_t(sinkRate());
+  sinkOpen_ = sink_->open(feedRate, channels, error, settings_.audioDevice,
                           uint32_t(settings_.audioBufferFrames));
   // When the hardware insists on another rate (WASAPI shared mode uses the mix
-  // format), reopen at that rate so the pump is the only resampling stage.
+  // format), reopen at that rate and let the pump convert to it.
   if (sinkOpen_) {
     const uint32_t hardware = sink_->deviceRate();
-    if (hardware && hardware != uint32_t(sinkRate())) {
+    if (hardware && hardware != feedRate) {
       sink_->close();
       sinkOpen_ = sink_->open(hardware, channels, error, settings_.audioDevice,
                               uint32_t(settings_.audioBufferFrames));
-      if (sinkOpen_) deviceRate_ = hardware;
+      if (sinkOpen_) {
+        deviceRate_ = hardware;
+        feedRate = hardware;
+      }
     } else if (hardware) {
       deviceRate_ = hardware;
     }
@@ -367,22 +371,23 @@ void ViewerApp::updateAudioSink() {
       pump_.reset();
     }
     const uint8_t channels = audioFormat_.channels ? audioFormat_.channels : 1;
-    // The pump never converts: every sink converts by itself (the WASAPI engine
-    // through AUTOCONVERTPCM, PulseAudio/PipeWire on its side, the ALSA plug
-    // layer). Feeding the device the stream rate keeps the samples untouched.
     const uint32_t streamRate = audioFormat_.rate ? audioFormat_.rate : 44100;
-    pump_.reset(new mpc::AudioPump(sink_.get(), streamRate, streamRate, channels));
+    // When the sink accepted the stream rate (the WASAPI engine through
+    // AUTOCONVERTPCM, PulseAudio/PipeWire on its side, the ALSA plug layer),
+    // the pump ratio is exactly 1.0 and the samples pass untouched. When the
+    // device insisted on another rate, the pump is the single resampling stage.
+    pump_.reset(new mpc::AudioPump(sink_.get(), feedRate, streamRate, channels));
     pump_->setTargetFill(size_t(streamRate) / 5);  // 200 ms of slack
     pump_->startPump();
     std::fprintf(stderr,
-                 "audio: playing through '%s' at %d Hz (stream %u Hz, %u channels, buffer %s)%s\n",
+                 "audio: playing through '%s' at %u Hz (stream %u Hz, %u channels, buffer %s)%s\n",
                  settings_.audioDevice.empty() ? "default" : settings_.audioDevice.c_str(),
-                 sinkRate(), unsigned(audioFormat_.rate),
+                 unsigned(feedRate), unsigned(audioFormat_.rate),
                  unsigned(audioFormat_.channels ? audioFormat_.channels : 1),
                  settings_.audioBufferFrames > 0
                      ? (std::to_string(settings_.audioBufferFrames) + " frames").c_str()
                      : "default",
-                 sinkRate() != int(audioFormat_.rate) ? " [resampled]" : "");
+                 feedRate != streamRate ? " [resampled]" : "");
   }
 }
 
@@ -1023,7 +1028,7 @@ void ViewerApp::drawPanel(Canvas& c, const Layout& l) {
         switch (audioFormat_.format) {
           case 0: formatText = "PCM 16-bit"; break;
           case 1: formatText = "IMA ADPCM"; break;
-          case 2: formatText = "Lossless (FLAC)"; break;
+          case 2: formatText = "Lossless"; break;
           default: formatText = "format " + std::to_string(audioFormat_.format); break;
         }
       }

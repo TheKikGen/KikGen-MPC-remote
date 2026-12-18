@@ -225,8 +225,8 @@ bool parseAudioFormat(ByteView payload, AudioFormat& out) {
   f.rate = r.u32();
   f.channels = r.u8();
   f.format = r.u8();
-  if (!r.ok()) return false;
-  if (f.rate < 8000 || f.rate > 400000) return false;
+  if (!r.ok() || !r.empty()) return false;
+  if (f.rate < 8000 || f.rate > 384000) return false;
   if (f.channels < 1 || f.channels > 8) return false;
   if (f.format > 2) return false;
   f.valid = true;

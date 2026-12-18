@@ -8,6 +8,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -38,7 +39,9 @@ class AudioPump : public plat::Thread {
   ~AudioPump() override { stop(); }
 
   void startPump() {
+    if (running_) return;
     stop_ = false;
+    running_ = true;
     start();
   }
 
@@ -94,13 +97,13 @@ class AudioPump : public plat::Thread {
 
  private:
   void run() override {
-    running_ = true;
     const double nominalRatio = streamRate_ ? double(streamRate_) / double(sinkRate_ ? sinkRate_ : streamRate_)
                                             : 1.0;
     resampler_.prepare(size_t(channels_));
     resampler_.setRatio(nominalRatio);
     std::vector<int16_t> chunk;
     std::vector<int16_t> pulled;
+    std::vector<int16_t> window;
 
     while (!stop_) {
       // Fill level drives a slow ratio trim (a few hundred ppm) so the ring
@@ -124,40 +127,47 @@ class AudioPump : public plat::Thread {
 
       const size_t outFrames = kStepFrames;
       const size_t want = resampler_.inputFramesFor(outFrames);
+      size_t carryFrames = carry_.size() / size_t(channels_);
+      if (carryFrames > want) {
+        carry_.erase(carry_.begin(),
+                     carry_.begin() + std::ptrdiff_t((carryFrames - want) * size_t(channels_)));
+        carryFrames = want;
+      }
+      const size_t need = want - carryFrames;
 
       pulled.clear();
-      {
-        plat::LockGuard lock(mu_);
-        const size_t take = count_ < want ? count_ : want;
-        pulled.resize(take * size_t(channels_));
-        for (size_t i = 0; i < take; ++i) {
-          const size_t src = read_ * size_t(channels_);
-          for (size_t c = 0; c < size_t(channels_); ++c)
-            pulled[i * size_t(channels_) + c] = ring_[src + c];
-          read_ = (read_ + 1) % capacityFrames_;
-          --count_;
-        }
-      }
-      const size_t have = pulled.size() / size_t(channels_);
-      if (have < want) {
-        // Not enough audio: put back what was taken and wait. Padding silence
-        // here is what made the first moments of playback sound broken.
+      if (need > 0) {
+        bool enough = false;
         {
           plat::LockGuard lock(mu_);
-          for (size_t i = have; i-- > 0;) {
-            read_ = (read_ + capacityFrames_ - 1) % capacityFrames_;
-            ++count_;
-            const size_t dst = read_ * size_t(channels_);
-            for (size_t c = 0; c < size_t(channels_); ++c)
-              ring_[dst + c] = pulled[i * size_t(channels_) + c];
+          enough = count_ >= need;
+          if (enough) {
+            pulled.resize(need * size_t(channels_));
+            for (size_t i = 0; i < need; ++i) {
+              const size_t src = read_ * size_t(channels_);
+              for (size_t c = 0; c < size_t(channels_); ++c)
+                pulled[i * size_t(channels_) + c] = ring_[src + c];
+              read_ = (read_ + 1) % capacityFrames_;
+              --count_;
+            }
           }
         }
-        plat::sleepMs(1);
-        continue;
+        if (!enough) {
+          // Keep the overlap for the next attempt; never drop frames just
+          // because the producer has not delivered the next packet yet.
+          plat::sleepMs(1);
+          continue;
+        }
       }
 
+      window.clear();
+      window.reserve(want * size_t(channels_));
+      window.insert(window.end(), carry_.begin(), carry_.end());
+      window.insert(window.end(), pulled.begin(), pulled.end());
+      if (window.size() != want * size_t(channels_)) continue;
+
       float peak = 0.0f;
-      for (int16_t v : pulled) {
+      for (int16_t v : window) {
         const float f = v < 0 ? float(-v) / 32768.0f : float(v) / 32768.0f;
         if (f > peak) peak = f;
       }
@@ -166,7 +176,10 @@ class AudioPump : public plat::Thread {
         if (peak > peak_) peak_ = peak;
       }
 
-      resampler_.process(pulled.data(), want, outFrames, chunk);
+      resampler_.process(window.data(), want, outFrames, chunk);
+      const size_t consumed = std::min(want, resampler_.consumedFrames());
+      carry_.assign(window.begin() + std::ptrdiff_t(consumed * size_t(channels_)),
+                    window.end());
       if (!chunk.empty()) {
         dump(chunk);
         sink_->write(chunk.data(), chunk.size() / size_t(channels_));
@@ -183,14 +196,15 @@ class AudioPump : public plat::Thread {
   static constexpr size_t kStepFrames = 512;
   mutable plat::Mutex mu_;
   std::vector<int16_t> ring_;
+  std::vector<int16_t> carry_;
   size_t read_ = 0;
   size_t write_ = 0;
   size_t count_ = 0;
   size_t dropped_ = 0;
   uint64_t lastSpliceMs_ = 0;
   float peak_ = 0.0f;
-  bool stop_ = false;
-  bool running_ = false;
+  std::atomic<bool> stop_{false};
+  std::atomic<bool> running_{false};
   bool dumpChecked_ = false;
   std::string dumpPath_;
   FILE* dumpFile_ = nullptr;

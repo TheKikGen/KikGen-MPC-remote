@@ -21,11 +21,11 @@ APIs plus a few small single-header libraries (see
 | Protocol | remote-screen **v2** over TCP (default port 7447): greeting and version check, mutual **HMAC-SHA256** authentication (iteration-derived key, server challenge), screen description, tile updates with acknowledgements, ping/RTT, audio format and data, refusal/close reasons |
 | Video | 16-bit / 24-bit / 32-bit tiles, raw / LZ4 / JPEG / Zstandard-wrapped / solid-colour, fit-to-window or 1:1 with panning, letterboxing, frame-rate statistics |
 | Remote control | mouse move, left/right buttons, wheel, keyboard scan codes and text input, "show mouse presses" overlay |
-| Audio | PCM 16-bit and IMA ADPCM playback through the output chosen in Settings (ALSA or PulseAudio/PipeWire on Linux, WASAPI on Windows, CoreAudio on macOS), volume, peak level meter |
+| Audio | PCM 16-bit, IMA ADPCM and lossless playback through the output chosen in Settings (ALSA or PulseAudio/PipeWire on Linux, WASAPI on Windows, CoreAudio on macOS), adaptive device-clock tracking, volume, peak level meter |
 | Capture | PNG screenshots and QuickTime `.mov` recording (Motion JPEG video + PCM audio) straight to the desktop |
 | Interface | toolbar, status bar, Settings / Device Information / About panels, `File` and `View` menus, recent-host drop-down, keyboard shortcuts, full screen, branded "no connection" screen |
 | Persistence | INI settings with the original key names, recent hosts with device model/serial/firmware; the password is never stored |
-| Quality | 8 unit/integration suites plus an end-to-end test against a mock server, no OpenGL, no GPU requirement |
+| Quality | 9 unit/integration suites plus an end-to-end test against a mock server, no OpenGL, no GPU requirement |
 
 ## Screenshots
 <img width="1158" height="749" alt="image" src="https://github.com/user-attachments/assets/27a6d801-c158-4a81-bc2d-f072125f865d" />
@@ -153,9 +153,10 @@ handshake, so every feature can be exercised locally.
 ctest --test-dir build/linux --output-on-failure
 ```
 
-Eight suites cover the crypto primitives, the wire parser, tile decoding,
-settings, the text model, audio codecs and an end-to-end run of the viewer
-against `mock_server` (which also validates the recorded `.mov`).
+Nine suites cover the crypto primitives, the wire parser, tile decoding,
+settings, the text model, the audio codecs, the streaming resampler and an
+end-to-end run of the viewer against `mock_server` (which also validates the
+recorded `.mov`).
 
 ## Packaging
 
@@ -196,8 +197,7 @@ AGENTS.md     working agreement (push policy, clean-room rules, conventions)
 ## Limitations
 
 * The protocol was reconstructed by network analysis; behaviour that could
-  not be observed is documented as an assumption in `docs/PROTOCOL.md`
-  (notably the IMA ADPCM block layout).
+  not be observed is documented as an assumption in `docs/PROTOCOL.md`.
 * The stream is **not encrypted**: anyone on the network path can see the screen,
   the audio and the input. Authentication protects access, not confidentiality.
 * **Audio output** is selectable in the settings panel, together with the output
@@ -206,9 +206,8 @@ AGENTS.md     working agreement (push policy, clean-room rules, conventions)
   `libpulse-simple`, loaded at run time) when no ALSA device can be opened — the
   usual situation in WSL or in a container. `PULSE_SERVER` is honoured.
 * All three announced audio formats are decoded: PCM16 (0), IMA ADPCM (1) and
-  "Lossless" (2), which is mono FLAC subframes behind a 12-byte packet header.
-  The frame is rebuilt and decoded with the vendored `dr_flac`, and the mono
-  samples are duplicated to the announced two channels (`docs/PROTOCOL.md`).
+  "Lossless" (2), the player's predictive/Rice per-channel subframe format
+  (`docs/PROTOCOL.md`).
 * UDP is not used and no audio/video synchronisation is attempted.
 * The **macOS** window (Cocoa) and audio (CoreAudio) backends are new and less
   exercised than the Linux and Windows ones: the CI job builds the bundle and

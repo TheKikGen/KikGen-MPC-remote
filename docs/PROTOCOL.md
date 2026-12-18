@@ -285,7 +285,8 @@ u8 0x07
 ## 10. Audio
 
 Stream format (S→C `0x0E`) — **[observed]** validation requires
-`8000 ≤ rate ≤ 400000`, `1 ≤ channels ≤ 8`, `format ≤ 2`:
+exactly six payload bytes, `8000 ≤ rate ≤ 384000`, `1 ≤ channels ≤ 8`,
+`format ≤ 2`:
 
 ```
 u32 sample_rate
@@ -293,14 +294,24 @@ u8  channels
 u8  format      // 0 = PCM 16-bit, 1 = IMA ADPCM, 2 = "lossless"
 ```
 
-Audio data (S→C `0x0F`): raw encoded bytes for the current format. **[observed]**
-the payload is handed to the audio receiver together with the format.
+Audio data (S→C `0x0F`) — **[observed]** layout from the parser at
+`0x1402c7d50` and the decoder at `0x1402c72d0`:
+
+```
+u64 timestamp    // monotonic stream frame position
+u16 frame_count  // 1..8192
+u8  data[...]    // encoded frames for the current format
+```
+
+The original checks the data size before decoding anything. For PCM and IMA
+ADPCM it must be exactly the size given below; for the lossless format it must
+be at least `3 × channels` and at most `(frame_count × 2 + 3) × channels`.
 
 The audio request (C→S `0x0D`) carries a **format mask** as its second byte:
 
 ```
 u8 audio_active
-u8 format_mask   // 0x01 PCM 16-bit | 0x02 IMA ADPCM | 0x04 "lossless" (FLAC)
+u8 format_mask   // 0x01 PCM 16-bit | 0x02 IMA ADPCM | 0x04 lossless
 ```
 
 Verified against a Force: `0x01` makes it announce format 0 (PCM 16-bit),
@@ -311,50 +322,50 @@ sends `0x07` (any format) so the device picks the best one. This client sends
 Audio status (S→C `0x10`): three consecutive length-prefixed strings, displayed as
 format / rate / state in the device-information window.
 
-**PCM 16-bit** is little-endian interleaved.
+**PCM 16-bit** (format 0) carries exactly `frame_count × channels × 2` bytes.
+The 10-byte timestamp/frame-count header is never audio: an early decoder that
+read the whole payload as samples produced two extra frames per packet and a
+progressively emptying device buffer.
 
-**IMA ADPCM** — **[assumed]** layout used by this rebuild (the original's block
-layout was not recovered):
-
-```
-per channel: u16 predictor, u8 step_index, u8 reserved
-then, per channel, ceil(frames/2) bytes of 4-bit nibbles (low nibble first)
-```
-
-**"Lossless"** — FLAC. The device sends one **mono** FLAC subframe per packet
-behind a 12-byte header; the client rebuilds the frame and decodes it.
+**IMA ADPCM** (format 1) has a four-byte header per channel followed by a
+channel-interleaved nibble stream:
 
 ```
-u32 sample_counter   // running position; the delta equals the previous packet
-u32 flags            // always 0 in the captures
-u16 samples          // mono frames in this packet: 128, 256, 384, 512 or 640
-u16 unknown          // constant per capture, purpose unidentified
-u8  body[]           // FLAC subframe data (no sync, no frame header, no CRC)
+per channel: u16 predictor, u8 step_index (0..88), u8 reserved
+then: one nibble per channel for frame 1, one per channel for frame 2, ...
 ```
 
-The stream is 44 100 Hz, 16-bit, one subframe (mono) even though the audio
-format message announces two channels; the client duplicates the samples.
+The first output frame of each channel is the header predictor itself; only
+`frame_count - 1` frames are decoded from nibbles. The nibble stream is
+`ceil((frame_count - 1) × channels / 2)` bytes. The step table is the standard
+IMA table, the index is clamped to `0..88`, nibble bit 3 is the sign and bits
+0–2 update the index.
 
-A decoder rebuilds the missing parts into a self-contained one-frame stream:
+**Lossless** (format 2) is a set of independent per-channel subframes:
 
 ```
-"fLaC" | 80 00 00 22 | STREAMINFO (34 bytes: mono, 44 100 Hz, 16-bit)
-frame header: FF F8, block size code 7 + explicit (samples - 1), rate code 9,
-              channel assignment 0 (mono), sample size code 4 (16-bit),
-              UTF-8 frame number, CRC-8
-body:         body[] as received
-frame footer: CRC-16 over the frame
+per channel:
+  u8  header    // bit 7 = raw; bits 4..5 = predictor order 0..3;
+                // bits 0..3 = Rice parameter
+  u16 length    // payload bytes for this channel
+  u8  payload[length]
 ```
 
-This client does **not** rely on that stream: it asks the device for PCM
-(`0x01` in the audio request) and decodes the uncompressed payload instead. The
-rebuild above is kept in `mpc::AudioDecoder` for devices that ignore the mask,
-but its output has not been verified against a known signal.
+`header == 0x80` is raw little-endian int16 samples and requires
+`length == frame_count × 2`. Otherwise the first `order` samples are raw int16
+predictors. The remaining samples are Rice-coded residuals: the quotient is a
+run of **ones** terminated by a zero (the inverse of the usual Rice
+convention), followed by `Rice` remainder bits, least significant first. A
+quotient of 24 is an escape marker followed by a 21-bit zigzag value.
+Predictors are order 1 (`previous`), order 2
+(`2*previous - previous2`) and order 3
+(`3*(previous - previous2) + previous3`). The consumed bit count must round up
+exactly to `length - order*2`.
 
-From the original binary: its status formatter (`FUN_14001ac00`) maps the
-format field at `+0x6c8` as 0 = "PCM 16-bit", 1 = "IMA ADPCM", anything else =
-"Lossless", and the image links the reference FLAC decoder
-(`reference libFLAC 1.4.3`).
+The payloads in `tests/audio_flac_fixture.h` are real 44.1 kHz stereo captures
+from a Force (256, 256, 384 and 384 frames). Decoding them with this layout
+matches the original player's samples exactly; the two channels are separate
+streams even though older builds duplicated one mono subframe.
 
 ## 11. Input events (observed)
 

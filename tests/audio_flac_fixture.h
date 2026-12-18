@@ -1,5 +1,5 @@
-// Real "Lossless" (FLAC) audio payloads captured from a Force device.
-// Consecutive 0x0F payloads, 12-byte packet header + FLAC subframe data.
+// Real "Lossless" audio payloads captured from a Force device.
+// Consecutive 0x0F payloads, 10-byte packet header + predictive/Rice subframes.
 #pragma once
 
 #include <cstddef>

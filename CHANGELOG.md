@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Audio: exact packets and no dropped lookahead
+* **PCM framing fixed.** Every `0x0F` payload begins with an 8-byte stream
+  position and a `u16` frame count, then the codec data. PCM now skips all ten
+  header bytes and honours the declared frame count. The old two-byte skip
+  produced 772 samples for a 384-frame stereo packet instead of 768, adding two
+  frames per packet and draining the device buffer.
+* **IMA ADPCM and lossless formats now follow the original player.** ADPCM uses
+  the per-channel predictor header (the predictor is frame 0) and interleaved
+  nibbles. Lossless uses the player's predictive/Rice per-channel subframes,
+  including the 21-bit escape; it is no longer reconstructed as a mono FLAC
+  frame. The real Force captures in `tests/audio_flac_fixture.h` decode exactly
+  as the original does.
+* **Resampler lookahead fixed.** The pump was pulling `inputFramesFor(out)` and
+  discarding the three overlap frames at every 512-frame block, which added a
+  click every 12 ms. The frames consumed by `Resampler::process()` are now
+  retained and carried into the next block.
+* **Device-rate stage fixed.** When the sink is reopened at the hardware rate,
+  the pump is now told that rate instead of the stream rate, so it performs the
+  single required rate conversion.
+* **Audio lifetime fixes.** The pump is stopped before the sink is destroyed,
+  and its start/stop state is safe when audio is toggled quickly.
+
 ### Audio output
 * **Audio output can be chosen in the settings.** The list comes from the
   platform: ALSA PCM names on Linux (`snd_device_name_hint`), WASAPI render

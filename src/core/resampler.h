@@ -39,6 +39,7 @@ class Resampler {
 
   void reset() {
     subSampleOffset_ = 0.0;
+    consumedFrames_ = 0;
     for (auto& f : filters_) f = FilterState{};
   }
 
@@ -47,6 +48,12 @@ class Resampler {
   }
 
   double ratio() const { return ratio_; }
+
+  // Input frames consumed by the last process() call. The caller must retain
+  // the remaining input frames and present them again at the start of the next
+  // call; otherwise the overlap of the final interpolation is lost and every
+  // block boundary clicks.
+  size_t consumedFrames() const { return consumedFrames_; }
 
   // Number of input frames this resampler will consume for `outputFrames`.
   size_t inputFramesFor(size_t outputFrames) const {
@@ -59,6 +66,7 @@ class Resampler {
   void process(const int16_t* input, size_t inputFrames, size_t outputFrames,
                std::vector<int16_t>& out) {
     out.clear();
+    consumedFrames_ = 0;
     if (channels_ == 0) channels_ = 1;
     if (std::fabs(ratio_ - lastRatio_) > 1e-6) {
       createLowPass(ratio_);
@@ -100,6 +108,7 @@ class Resampler {
         }
       }
       subSampleOffset_ = offset;
+      consumedFrames_ = pos;
     }
 
     if (ratio_ < 0.9999)
@@ -163,6 +172,7 @@ class Resampler {
   double ratio_ = 1.0;
   double lastRatio_ = 1.0;
   double subSampleOffset_ = 0.0;
+  size_t consumedFrames_ = 0;
   double coefficients_[6] = {0, 0, 0, 0, 0, 0};
   std::vector<FilterState> filters_;
   std::vector<float> scratch_;
